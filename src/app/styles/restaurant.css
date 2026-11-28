@@ -434,8 +434,14 @@
 .photo-card {
   position: relative;
   display: grid;
+  /* An auto column grows to fit a long nowrap description and stretches the whole card. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   align-content: start;
+  min-width: 0;
+}
+
+.photo-thumb-wrap {
   min-width: 0;
 }
 
@@ -488,6 +494,7 @@
 .photo-description-box {
   display: flex;
   align-items: center;
+  min-width: 0;
   min-height: var(--touch-target-sm);
   border-radius: var(--radius);
   background: var(--field);
