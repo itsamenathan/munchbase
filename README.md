@@ -129,6 +129,15 @@ docker compose up
 
 The image uses a multi-stage build with a non-root `nextjs` user. The `/data` directory is owned by that user at build time.
 
+### Published images
+
+`.github/workflows/docker.yml` builds the image on every push to `main` and publishes it to GitHub Container Registry as `ghcr.io/itsamenathan/munchbase`:
+
+- `latest` always points at the newest commit on `main`.
+- `sha-<short hash>` is kept for every commit, for pinning or rolling back.
+
+Pull requests build the image without pushing it. The image is `linux/amd64` only. After the first publish, set the package's visibility under the repository's Packages settings if you want it pullable without logging in.
+
 ### Version stamp
 
 The user menu shows the build version — the commit date and hash, e.g. `v2026-03-01 · 05017a9`, with the hash linking to that commit on GitHub. `/api/health` reports the same values.
