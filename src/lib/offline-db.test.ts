@@ -16,7 +16,7 @@ import {
   getCachedLists,
   getCachedRestaurants,
   getQueuedActions,
-  rebaseQueuedAction,
+  resolveQueuedConflict,
   restaurantIdFromQueuedAction,
 } from "./offline-db";
 
@@ -135,7 +135,7 @@ describe("offline data isolation", () => {
     ], appState(1, "Old"), "mutation-2");
     const [queued] = await getQueuedActions(1);
 
-    await rebaseQueuedAction(queued.id, [["base:note:2", "Theirs"]]);
+    await resolveQueuedConflict(queued.id, [{ key: "note:2", current: "Theirs", label: "Note", display: "Theirs" }], "keep");
 
     const [rebased] = await getQueuedActions(1);
     const entries = rebased.payload as Array<[string, string]>;
@@ -143,6 +143,22 @@ describe("offline data isolation", () => {
     expect(entries).toContainEqual(["note:2", "Mine"]);
     expect(entries).toContainEqual(["base:rating:7", "3"]);
     expect(rebased.lastError).toBeNull();
+  });
+
+  it("accepts only conflicting fields and removes the edit when nothing remains", async () => {
+    await cacheAppStateSnapshot(appState(1, "Old"));
+    await enqueueMutationWithState(1, "updateEntryAndRatings", [
+      ["restaurantId", "1"], ["rating:7", "a"], ["rating:7", "b"], ["base:rating:7", ""],
+      ["rating:8", ""], ["base:rating:8", "5"],
+    ], appState(1, "Old"), "mixed");
+    const [queued] = await getQueuedActions(1);
+    const conflict = { key: "rating:7", current: "c", label: "Rating", display: "c" };
+    await resolveQueuedConflict(queued.id, [conflict], "discard");
+    expect(await getQueuedActions(1)).toMatchObject([{
+      mutationId: "mixed", payload: [["restaurantId", "1"], ["rating:8", ""], ["base:rating:8", "5"]],
+    }]);
+    await resolveQueuedConflict(queued.id, [{ ...conflict, key: "rating:8" }], "discard");
+    expect(await getQueuedActions(1)).toEqual([]);
   });
 
   it("clears the previous account when a different user becomes active", async () => {

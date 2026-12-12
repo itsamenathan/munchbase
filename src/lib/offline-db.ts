@@ -1,3 +1,5 @@
+import { hasEntryChanges, resolveQueuedEdit, type EditConflict } from "@/lib/entry-edit";
+import { restoreMutationFormData, serializeMutationFormData } from "@/lib/offline-mutations";
 import { deleteDB, openDB, type IDBPDatabase, type IDBPTransaction } from "idb";
 import type { AppState, List, Restaurant } from "@/lib/types";
 
@@ -296,18 +298,19 @@ export async function updateQueuedActionFailure(id: number, message: string) {
   });
 }
 
-/** Replaces entries in a queued action's payload, e.g. to move a conflicting edit's base values forward. */
-export async function rebaseQueuedAction(id: number, replacements: SerializedFormData) {
+export async function resolveQueuedConflict(id: number, fields: EditConflict[], choice: "keep" | "discard") {
   const db = await getDb();
-  const action = await db.get("sync-queue", id) as QueuedAction | undefined;
-  if (!action) return;
-  const keys = new Set(replacements.map(([key]) => key));
-  const entries: SerializedFormData = Array.isArray(action.payload) ? action.payload : Object.entries(action.payload);
-  await db.put("sync-queue", {
-    ...action,
-    payload: [...entries.filter(([key]) => !keys.has(key)), ...replacements],
-    lastError: null,
-  });
+  const tx = db.transaction("sync-queue", "readwrite");
+  const action = await tx.store.get(id) as QueuedAction | undefined;
+  if (action) {
+    const form = resolveQueuedEdit(restoreMutationFormData(action.payload), fields, choice);
+    if (hasEntryChanges(form)) {
+      await tx.store.put({ ...action, payload: serializeMutationFormData(form), lastError: null });
+    } else {
+      await tx.store.delete(id);
+    }
+  }
+  await tx.done;
 }
 
 export async function removeQueuedAction(id: number) {

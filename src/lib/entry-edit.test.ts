@@ -4,6 +4,8 @@ import {
   normalizeSubmittedRating,
   pruneUnchangedFields,
   ratingValuesFromForm,
+  resolveEditConflict,
+  resolveQueuedEdit,
   sameRatingValue,
   snapshotEditBase,
 } from "./entry-edit";
@@ -124,4 +126,16 @@ describe("rating helpers", () => {
     const data = form([["rating:1", ""], ["rating:1", "b"], ["note:5", "x"]]);
     expect(ratingValuesFromForm(data, [definition({ id: 1 })])).toEqual({ 1: "b" });
   });
+});
+
+it("accepts a conflicting note without changing an unrelated rating in either editor", () => {
+  const fields = [{ key: "note:1", current: "Theirs", label: "Note", display: "Theirs" }];
+  const draft = { 2: "5" };
+  const { base, replacements } = resolveEditConflict(fields, "discard");
+  expect(base.notes).toEqual({ 1: "Theirs" });
+  expect(replacements.notes).toEqual({ 1: "Theirs" });
+  expect({ ...draft, ...replacements.ratings }).toEqual(draft);
+  expect(resolveEditConflict(fields, "keep").replacements.notes).toEqual({});
+  const queued = form([["note:1", "Mine"], ["base:note:1", ""], ["rating:2", "5"], ["base:rating:2", "4"]]);
+  expect([...resolveQueuedEdit(queued, fields, "discard")]).toEqual([["rating:2", "5"], ["base:rating:2", "4"]]);
 });
