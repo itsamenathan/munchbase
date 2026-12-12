@@ -19,14 +19,8 @@ import { formatShortDateTime } from "@/lib/datetime";
 import { submitMutationData } from "@/lib/mutation-client";
 import type { Restaurant, RestaurantPhoto } from "@/lib/types";
 
-type PendingPhoto = {
-  key: string;
-  file: File;
-  preview: string;
-  status: "uploading" | "failed" | "done";
-  photoId: number | null;
-  error: string | null;
-};
+import { usePhotoUploads } from "@/hooks/use-photo-uploads";
+import type { PendingPhoto } from "@/lib/photo-uploads";
 
 export function RestaurantPhotos({
   canWrite,
@@ -43,11 +37,8 @@ export function RestaurantPhotos({
   onSelectPhoto: (photoId: number) => void;
   onClosePhoto: () => void;
 }) {
-  const router = useRouter();
   const viewerIndex = activePhotoId ? entry.photos.findIndex((photo) => photo.id === activePhotoId) : -1;
-  const [pending, setPending] = useState<PendingPhoto[]>([]);
-  const pendingRef = useRef<PendingPhoto[]>([]);
-  const nextKey = useRef(0);
+  const { visiblePending, addFiles, retry, remove } = usePhotoUploads(entry.photos);
   // The camera session outlives this component (a layout change remounts it), so it is open while it is ours.
   const camera = useCameraSession();
   const cameraOpen = camera?.restaurantId === entry.id;
@@ -68,56 +59,10 @@ export function RestaurantPhotos({
     return () => status?.removeEventListener("change", update);
   }, [canWrite]);
 
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
-
-  useEffect(() => () => {
-    pendingRef.current.forEach((p) => URL.revokeObjectURL(p.preview));
-  }, []);
-
-  function patchPending(key: string, patch: Partial<PendingPhoto>) {
-    setPending((prev) => prev.map((p) => (p.key === key ? { ...p, ...patch } : p)));
-  }
-
-  // A finished upload stays in the list until the grid shows the saved photo, so the tile never blinks out.
-  const visiblePending = pending.filter((p) => p.status !== "done" || !entry.photos.some((photo) => photo.id === p.photoId));
-
-  async function uploadPending(item: PendingPhoto) {
-    patchPending(item.key, { status: "uploading", error: null });
-    const fd = new FormData();
-    fd.append("__action", "uploadRestaurantPhoto");
-    fd.append("restaurantId", String(entry.id));
-    fd.append("photo", item.file);
-    try {
-      const result = await submitMutationData(fd);
-      if (!result.ok) throw new Error(result.message);
-      patchPending(item.key, { status: "done", photoId: result.photoId ?? null });
-      router.refresh();
-    } catch (error) {
-      patchPending(item.key, { status: "failed", error: error instanceof Error ? error.message : "Photo failed to upload." });
-    }
-  }
-
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     e.currentTarget.value = "";
     addFiles(files);
-  }
-
-  // Every way of adding photos (camera, camera app, library) uploads through here, with the same retry tiles.
-  function addFiles(files: File[]) {
-    if (!files.length) return;
-    const added: PendingPhoto[] = files.map((file) => ({
-      key: String(nextKey.current++),
-      file,
-      preview: URL.createObjectURL(file),
-      status: "uploading",
-      photoId: null,
-      error: null,
-    }));
-    setPending((prev) => [...prev, ...added]);
-    added.forEach((item) => void uploadPending(item));
   }
 
   function openCamera() {
@@ -144,12 +89,6 @@ export function RestaurantPhotos({
     addFiles(closeCamera());
   }
 
-  function removePending(key: string) {
-    const item = pendingRef.current.find((p) => p.key === key);
-    if (item) URL.revokeObjectURL(item.preview);
-    setPending((prev) => prev.filter((p) => p.key !== key));
-  }
-
   const hasPhotos = entry.photos.length > 0 || visiblePending.length > 0;
 
   return (
@@ -166,8 +105,8 @@ export function RestaurantPhotos({
             <PendingPhotoTile
               key={item.key}
               item={item}
-              onRetry={() => void uploadPending(item)}
-              onRemove={() => removePending(item.key)}
+              onRetry={() => retry(item.key)}
+              onRemove={() => remove(item.key)}
             />
           ))}
           {entry.photos.map((photo) => (
