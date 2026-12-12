@@ -1,18 +1,17 @@
 import { RATING_ICON_MAP, RATING_PRESETS, repeatedIcon, type RatingDefinition } from "./rating-common";
 import { parseRatingValues } from "@/lib/ratings";
-import { DollarSign, Star, Undo2, Tag } from "lucide-react";
+import { returnLabels, returnRating } from "@/lib/return-rating";
+import { DollarSign, Star, Tag } from "lucide-react";
 
 export function RatingBadge({ definition, value }: { definition: RatingDefinition; value: string }) {
   if (definition.presetKey === "go_back") {
-    if (value === "true") {
-      return (
-        <span className="entry-rating-badge icon-badge positive" aria-label="Go back" title="Go back">
-          <Undo2 size={14} />
-          Go back
-        </span>
-      );
-    }
-    return null;
+    const rating = returnRating(value);
+    if (rating === "unrated") return null;
+    return (
+      <span className={rating === "true" ? "entry-rating-badge positive" : "entry-rating-badge"}>
+        {returnLabels[rating]}
+      </span>
+    );
   }
   if (definition.presetKey === "price") {
     return (

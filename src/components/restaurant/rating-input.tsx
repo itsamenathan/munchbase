@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { CheckCircle, type LucideIcon } from "lucide-react";
+import { returnTitle, returnLabels } from "@/lib/return-rating";
+import type { LucideIcon } from "lucide-react";
 import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition } from "./rating-common";
 import { parseRatingValues } from "@/lib/ratings";
 import { DollarSign, Star, Tag } from "lucide-react";
@@ -20,7 +21,13 @@ function ratingOptions(definition: RatingDefinition) {
 export function RatingInput({ definition, value, disabled }: { definition: RatingDefinition; value: string; disabled: boolean }) {
   const fieldName = `rating:${definition.id}`;
   if (definition.presetKey === "go_back") {
-    return <GoBackInput name={fieldName} value={value} disabled={disabled} />;
+    return (
+      <select name={fieldName} aria-label={returnTitle} defaultValue={value} disabled={disabled}>
+        <option value="">{returnLabels.unrated}</option>
+        <option value="true">{returnLabels.true}</option>
+        <option value="false">{returnLabels.false}</option>
+      </select>
+    );
   }
   if (definition.presetKey === "price") {
     return (
@@ -115,27 +122,6 @@ function RatingScaleInput({ name, value, disabled, options, Icon, filled = false
           );
         })}
       </div>
-    </div>
-  );
-}
-
-function GoBackInput({ name, value, disabled }: { name: string; value: string; disabled: boolean }) {
-  const [checked, setChecked] = useState(value === "true");
-  return (
-    <div className={`rating-choice-group ${disabled ? "disabled" : ""}`} role="group" aria-label="Go Back">
-      <input type="hidden" name={name} value="" disabled={disabled || checked} />
-      <label className="rating-choice" title="Go back">
-        <input
-          type="checkbox"
-          name={name}
-          value="true"
-          checked={checked}
-          disabled={disabled}
-          aria-label="Go back"
-          onChange={(e) => setChecked(e.target.checked)}
-        />
-        <span><CheckCircle size={16} /></span>
-      </label>
     </div>
   );
 }

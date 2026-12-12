@@ -1,3 +1,4 @@
+import { returnTitle } from "@/lib/return-rating";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CopyCheck, GripVertical, ListChecks, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Star, StickyNote, Tag, ToggleRight, Trash2 } from "lucide-react";
@@ -239,6 +240,7 @@ export function ListSettingsPanel({ state, onClose }: { state: AppState; onClose
             <PanelTitle icon={<Star size={17} />} title="Built-ins" detail="Common ratings shown for every restaurant." />
             <div className="preset-grid">
               {RATING_PRESETS.map((preset) => {
+                const title = preset.key === "go_back" ? returnTitle : preset.name;
                 const d = state.globalRatingDefinitions.find((item) => item.presetKey === preset.key);
                 const enabled = d?.active ?? false;
                 return (
@@ -246,8 +248,8 @@ export function ListSettingsPanel({ state, onClose }: { state: AppState; onClose
                     <input type="hidden" name="__action" value="setRatingPresetEnabled" />
                     <input type="hidden" name="presetKey" value={preset.key} />
                     <input type="hidden" name="enabled" value={enabled ? "0" : "1"} />
-                    <div><strong>{preset.name}</strong><small>{presetDescription(preset.key)}</small></div>
-                    <ToggleSwitch checked={enabled} label={`${enabled ? "Disable" : "Enable"} ${preset.name}`} />
+                    <div><strong>{title}</strong><small>{presetDescription(preset.key)}</small></div>
+                    <ToggleSwitch checked={enabled} label={`${enabled ? "Disable" : "Enable"} ${title}`} />
                   </form>
                 );
               })}

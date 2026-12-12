@@ -1,3 +1,6 @@
+import { RatingBadge } from "./rating-badge";
+import { RatingInput } from "./rating-input";
+import { describeConflictValue } from "@/lib/entry-edit";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -69,5 +72,20 @@ describe("RestaurantDetail", () => {
 
     expect(markup).toContain('<div class="rating-field-row">');
     expect(markup).not.toContain('<label class="rating-field-row">');
+  });
+});
+
+describe("Return visit", () => {
+  it.each([
+    ["true", "Would return"],
+    ["false", "Wouldn’t return"],
+    ["", "Not rated"],
+  ])("shows the saved choice %s and distinguishes an empty rating", (value, label) => {
+    const input = renderToStaticMarkup(createElement(RatingInput, { definition: goBackDefinition, value, disabled: false }));
+    expect(input).toContain(`<option value="${value}" selected="">${label}</option>`);
+    const badge = renderToStaticMarkup(createElement(RatingBadge, { definition: goBackDefinition, value }));
+    if (value) expect(badge).toContain(label);
+    else expect(badge).toBe("");
+    expect(describeConflictValue(goBackDefinition, value)).toBe(label);
   });
 });

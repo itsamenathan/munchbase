@@ -1,3 +1,4 @@
+import { returnLabels } from "@/lib/return-rating";
 import { hasOptions } from "@/lib/ratings";
 import type { RatingDefinition } from "@/lib/types";
 
@@ -5,10 +6,11 @@ import type { RatingDefinition } from "@/lib/types";
 export function RatingFilterOptions({ definition }: { definition?: RatingDefinition }) {
   if (!definition) return null;
   if (definition.type === "boolean") {
+    const labels = definition.presetKey === "go_back" ? returnLabels : { true: "Yes", false: "No" };
     return (
       <>
-        <option value="true">Yes</option>
-        <option value="false">No</option>
+        <option value="true">{labels.true}</option>
+        <option value="false">{labels.false}</option>
       </>
     );
   }

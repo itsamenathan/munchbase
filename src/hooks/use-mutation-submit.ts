@@ -86,6 +86,7 @@ export function useMutationSubmit({
         }
         if (action === "updateEntryAndRatings") {
           onEditConflict(null);
+          form.dataset.saved = "true";
           // Leaving edit mode triggers the refresh; see markPendingEditRefresh.
           if (!result.queued) markPendingEditRefresh();
           navigate.back();

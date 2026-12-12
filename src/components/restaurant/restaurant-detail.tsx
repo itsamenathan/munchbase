@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { returnTitle } from "@/lib/return-rating";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CalendarClock, Check, LayoutList, LocateFixed, MapPin, NotebookText, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { formatCityState } from "@/lib/address";
 import { NOTE_SECTION_PRESETS, parseNotes } from "@/lib/note-sections";
@@ -10,7 +11,7 @@ import { RestaurantPhotos } from "./restaurant-photos";
 import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition, repeatedIcon } from "./rating-common";
 import { useAppMutation } from "@/hooks/use-app-mutation";
 import { useEditSession } from "@/hooks/use-edit-session";
-import { resolveEditConflict, ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
+import { hasEntryChanges, pruneUnchangedFields, resolveEditConflict, ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
 import type { AppState, NoteSectionDefinition, RatingValue, Restaurant } from "@/lib/types";
 
 const NOTE_PRESET_PLACEHOLDERS: Record<string, string> = Object.fromEntries(
@@ -177,9 +178,37 @@ export function RestaurantDetail({
     setEditMode(true);
   };
 
-  const resetEntryEdit = () => {
-    setNoteValues(parseNotes(entry.notes));
-    setFreshEdit(null);
+  const discardDialog = useRef<HTMLDialogElement>(null);
+  const hasDraft = useEffectEvent(() => {
+    const form = formRef.current;
+    return form && !form.dataset.saved &&
+      hasEntryChanges(pruneUnchangedFields(new FormData(form), editableRatingDefinitions));
+  });
+
+  useEffect(() => {
+    if (entryMode !== "edit") return;
+    // Cancel, the top arrow and phone Back all go to the preceding preview.
+    // Restore the edit history entry before Next can unmount the draft.
+    let restoring = false;
+    const guard = (event: PopStateEvent) => {
+      if (restoring) {
+        event.stopImmediatePropagation();
+        restoring = false;
+        discardDialog.current?.showModal();
+        return;
+      }
+      if (location.pathname !== `/restaurants/${entry.id}` ||
+          new URLSearchParams(location.search).has("edit") || !hasDraft()) return;
+      event.stopImmediatePropagation();
+      restoring = true;
+      history.forward();
+    };
+    window.addEventListener("popstate", guard, true);
+    return () => window.removeEventListener("popstate", guard, true);
+  }, [entryMode, entry.id]);
+
+  const discard = () => {
+    discardDialog.current?.close();
     setFreshStart(null);
     setConflict(null);
     setEditMode(false);
@@ -369,10 +398,18 @@ export function RestaurantDetail({
               </section>
             </div>
             <div className="form-actions entry-edit-actions">
-              <button type="button" className="ghost-button" onClick={resetEntryEdit}>Cancel</button>
+              <button type="button" className="ghost-button" onClick={() => onEditChange(false)}>Cancel</button>
               <button>Save changes</button>
             </div>
           </form>
+          <dialog ref={discardDialog} className="discard-dialog" aria-labelledby="discard-title">
+            <h3 id="discard-title">Discard your changes?</h3>
+            <p>Your notes and ratings haven’t been saved.</p>
+            <div className="form-actions">
+              <button type="button" onClick={() => discardDialog.current?.close()}>Keep editing</button>
+              <button type="button" className="ghost-button" onClick={discard}>Discard</button>
+            </div>
+          </dialog>
           <details className="danger-zone">
             <summary>Name and location</summary>
             <form action="/mutate" method="post" className="stack-form">
@@ -490,7 +527,7 @@ function RatingFields({ entry, groups }: { entry: Restaurant; groups: Restaurant
               const value = entry.ratings.find((r) => r.definitionId === d.id)?.value ?? "";
               return (
                 <div className="rating-field-row" key={d.id}>
-                  <small>{d.name}</small>
+                  <small>{d.presetKey === "go_back" ? returnTitle : d.name}</small>
                   <RatingInput definition={d} value={value} disabled={false} />
                 </div>
               );

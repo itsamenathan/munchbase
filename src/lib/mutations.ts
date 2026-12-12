@@ -1,3 +1,4 @@
+import { returnTitle } from "@/lib/return-rating";
 import { revalidatePath } from "next/cache";
 import { createSession, currentUser, hashPassword } from "@/lib/auth";
 import { localDateTimeInputValue } from "@/lib/datetime";
@@ -673,7 +674,7 @@ function findEditConflicts(db: Db, restaurantId: number, formData: FormData): Ed
       formData.getAll(key).filter((entry): entry is string => typeof entry === "string"),
     );
     if (!sameRatingValue(definition, current, formValue(baseKey)) && !sameRatingValue(definition, current, submitted)) {
-      conflicts.push({ key, current, label: definition.name, display: describeConflictValue(definition, current) });
+      conflicts.push({ key, current, label: definition.presetKey === "go_back" ? returnTitle : definition.name, display: describeConflictValue(definition, current) });
     }
   }
   return conflicts;

@@ -1,10 +1,12 @@
 "use client";
 
 import "leaflet/dist/leaflet.css";
+import { useToast } from "@/hooks/use-toast";
+import { returnLabels, returnRating } from "@/lib/return-rating";
 import L from "leaflet";
 import Link from "next/link";
 import { tabHref } from "@/lib/routes";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 import { Crosshair, Star, DollarSign } from "lucide-react";
 import { formatShortDateTime } from "@/lib/datetime";
@@ -25,7 +27,7 @@ let savedMapState: { center: [number, number]; zoom: number } | null = null;
 function markerIcon(goBackDefinitionId: number | null, ratings: Restaurant["ratings"]): L.DivIcon {
   if (goBackDefinitionId === null) return plainIcon;
   const value = ratings.find((r) => r.definitionId === goBackDefinitionId)?.value;
-  return value === "true" ? goBackIcon : noGoIcon;
+  return { true: goBackIcon, false: noGoIcon, unrated: plainIcon }[returnRating(value)];
 }
 
 // Keep viewport updates local. Re-rendering every marker on moveend can
@@ -52,9 +54,9 @@ function MapResults({ map, points, showLegend, hasRestaurants, activeListId, onC
   if (points.some((point) => bounds.contains(point))) {
     return showLegend ? (
       <ul className="map-legend" aria-label="Pin colors">
-        <li><span className="map-legend-dot go-back" aria-hidden="true" />Go back</li>
-        <li><span className="map-legend-dot no-go" aria-hidden="true" />Not going back</li>
-        <li><span className="map-legend-dot" aria-hidden="true" />Not rated</li>
+        <li><span className="map-legend-dot go-back" aria-hidden="true" />{returnLabels.true}</li>
+        <li><span className="map-legend-dot no-go" aria-hidden="true" />{returnLabels.false}</li>
+        <li><span className="map-legend-dot" aria-hidden="true" />{returnLabels.unrated}</li>
       </ul>
     ) : null;
   }
@@ -83,43 +85,51 @@ function MapResults({ map, points, showLegend, hasRestaurants, activeListId, onC
   );
 }
 
-function LocateControl() {
+function MapLocation() {
   const map = useMap();
+  const { show } = useToast();
   const [locating, setLocating] = useState(false);
 
+  const [position, setPosition] = useState<[number, number] | null>(null);
+  // A permission prompt or the Retry toast can outlive this Map.
+  const mounted = useRef(false);
   const recenter = () => {
+    if (!mounted.current) return;
     const cached = readCachedLocation();
     if (cached) {
+      setPosition([cached.lat, cached.lon]);
       map.setView([cached.lat, cached.lon], Math.max(map.getZoom(), 14));
       return;
     }
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      show({ tone: "error", message: "Location is unavailable. Search for a restaurant instead." });
+      return;
+    }
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!mounted.current) return;
         const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
         writeCachedLocation(coords[0], coords[1]);
+        setPosition(coords);
         map.setView(coords, 14);
         setLocating(false);
       },
-      () => setLocating(false),
+      (error) => {
+        if (!mounted.current) return;
+        setLocating(false);
+        if (error.code === error.PERMISSION_DENIED) {
+          show({ tone: "error", durationMs: 7000, message: "Location is off. Enable it in site settings or search for a restaurant." });
+        } else {
+          show({ tone: "error", message: "Couldn’t find your location.", actionLabel: "Retry", onAction: recenter });
+        }
+      },
       { maximumAge: 5 * 60 * 1000, timeout: 15000 },
     );
   };
 
-  return (
-    <button type="button" className="map-locate-button" onClick={recenter} aria-label="Center map on my location" disabled={locating}>
-      <Crosshair size={16} />
-      <span>{locating ? "Locating…" : "My location"}</span>
-    </button>
-  );
-}
-
-function LocationMarker() {
-  const map = useMap();
-  const [position, setPosition] = useState<[number, number] | null>(null);
-
   useEffect(() => {
+    mounted.current = true;
     // Show cached position immediately — no GPS wait on repeat visits. This has to
     // run in an effect rather than a lazy useState initializer: localStorage is
     // unavailable during SSR, so seeding at render would mismatch on hydration.
@@ -131,8 +141,9 @@ function LocationMarker() {
       if (!savedMapState) map.setView(pos, 14);
     }
 
-    navigator.geolocation.getCurrentPosition(
+    navigator.geolocation?.getCurrentPosition(
       (pos) => {
+        if (!mounted.current) return;
         const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
         writeCachedLocation(coords[0], coords[1]);
         setPosition(coords);
@@ -143,13 +154,21 @@ function LocationMarker() {
       () => {},
       { maximumAge: 5 * 60 * 1000, timeout: 15000 },
     );
+    return () => { mounted.current = false; };
   }, [map]);
 
-  if (!position) return null;
   return (
-    <Marker position={position} icon={locationIcon}>
-      <Popup>You are here</Popup>
-    </Marker>
+    <>
+      {position && (
+        <Marker position={position} icon={locationIcon}>
+          <Popup>You are here</Popup>
+        </Marker>
+      )}
+      <button type="button" className="map-locate-button" onClick={recenter} aria-label="Center map on my location" disabled={locating}>
+        <Crosshair size={16} />
+        <span>{locating ? "Locating…" : "My location"}</span>
+      </button>
+    </>
   );
 }
 
@@ -249,8 +268,7 @@ export default function MapView({
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url={process.env.NEXT_PUBLIC_TILE_URL ?? "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"}
       />
-        <LocationMarker />
-        <LocateControl />
+        <MapLocation />
         {withCoords.map((restaurant) => (
         <Marker
           key={restaurant.id}

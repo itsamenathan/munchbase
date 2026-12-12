@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { distanceMiles, NEARBY_RADIUS_MILES, type Coords } from "@/lib/distance";
 import { parseRatingValues } from "@/lib/ratings";
+import { restaurantSearch } from "@/lib/restaurant-search";
 import { compareRestaurantNames } from "@/lib/restaurant-sort";
 import type { BottomTab } from "@/lib/routes";
 import type { RatingDefinition, Restaurant } from "@/lib/types";
@@ -13,8 +14,6 @@ type Options = {
   locationCoords: Coords | null;
   activeTab: BottomTab;
 };
-
-const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
  * Owns the Explore search and rating filter, plus the Nearby / More split.
@@ -49,15 +48,10 @@ export function useRestaurantFilter({ restaurants: source, definitions, location
   const ratingFilterActive = Boolean(selectedFilterDefinition && filterValue);
 
   const restaurants = useMemo(() => {
-    const needle = normalize(query);
-    const needleTokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean).map(normalize).filter(Boolean);
+    const matches = restaurantSearch(query);
     return source.filter((r) => {
       const raw = [r.name, r.address, r.notes].filter(Boolean).join(" ");
-      const haystack = normalize(raw);
-      const haystackTokens = raw.toLowerCase().split(/\s+/).filter(Boolean).map(normalize).filter(Boolean);
-      const textMatch = !needle ||
-        haystack.includes(needle) ||
-        needleTokens.every((nw) => haystackTokens.some((hw) => hw.includes(nw)));
+      const textMatch = matches(raw);
       const ratingMatch =
         !ratingFilterActive ||
         r.ratings.some(

@@ -1,5 +1,6 @@
 "use client";
 
+import { returnTitle, returnLabels, returnRating } from "@/lib/return-rating";
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { ChevronRight, ClipboardList, Plus, Search, SlidersHorizontal, X } from "lucide-react";
@@ -91,7 +92,9 @@ export function ExploreView({
   const isFiltered = Boolean(query || ratingFilterActive);
   const sections = showMap ? [] : buildSections(filter, locationCoords);
   const singleList = sections.length === 1 && !sections[0].showDistance;
-  const valueLabel = selectedFilterDefinition?.type === "boolean"
+  const valueLabel = selectedFilterDefinition?.presetKey === "go_back"
+    ? returnLabels[returnRating(filterValue)]
+    : selectedFilterDefinition?.type === "boolean"
     ? (filterValue === "true" ? "Yes" : "No")
     : filterValue;
 
@@ -164,7 +167,7 @@ export function ExploreView({
             >
               <option value="">Any rating</option>
               {definitions.filter((d) => d.active).map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
+                <option key={d.id} value={d.id}>{d.presetKey === "go_back" ? returnTitle : d.name}</option>
               ))}
             </select>
           </label>
@@ -181,7 +184,7 @@ export function ExploreView({
       ) : ratingFilterActive && selectedFilterDefinition ? (
         <button type="button" className="active-filter-chip" onClick={() => filter.setFiltersOpen(true)}>
           <SlidersHorizontal size={14} />
-          {selectedFilterDefinition.name}: {valueLabel}
+          {selectedFilterDefinition.presetKey === "go_back" ? valueLabel : `${selectedFilterDefinition.name}: ${valueLabel}`}
         </button>
       ) : null}
 
@@ -267,10 +270,9 @@ function RestaurantRow({
   distance: number | null;
   onSelect: (id: number) => void;
 }) {
-  // go_back renders even when unrated, so the row always shows the same badge slots.
   const globalRatingIcons = state.globalRatingDefinitions.filter((d) => d.active).map((d) => {
     const rating = restaurant.ratings.find((r) => r.definitionId === d.id);
-    if (!rating?.value && d.presetKey !== "go_back") return null;
+    if (!rating?.value) return null;
     return <RatingBadge key={d.id} definition={d} value={rating?.value ?? ""} />;
   });
   const listRatingIcons = state.ratingDefinitions.filter((d) => d.active).map((d) => {
