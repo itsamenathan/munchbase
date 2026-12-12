@@ -26,6 +26,7 @@ import { EditSessionProvider, type EditConflictState, type FreshEditStart } from
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOverlayRoute } from "@/hooks/use-overlay-route";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { PhotoUploadProvider } from "@/hooks/use-photo-uploads";
 import { ToastProvider } from "@/hooks/use-toast";
 import { useMutationSubmit } from "@/hooks/use-mutation-submit";
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
@@ -504,6 +505,7 @@ export default function AppShell({
   return (
     <AppMutationProvider submit={submitAppMutation}>
     <EditSessionProvider value={editSessionValue}>
+    <PhotoUploadProvider key={activeState.user.id} restaurantId={selectedEntry?.id ?? null}>
     <ToastProvider>
     <main
       className={`app${selectedEntry && initialEntryEdit ? " is-editing" : ""}${settingsOpen || selectedEntry ? " has-detail" : ""}`}
@@ -701,6 +703,7 @@ export default function AppShell({
       {children ? <span hidden>{children}</span> : null}
     </main>
     </ToastProvider>
+    </PhotoUploadProvider>
     </EditSessionProvider>
     </AppMutationProvider>
   );
