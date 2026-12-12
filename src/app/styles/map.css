@@ -41,6 +41,8 @@
 }
 
 .map-shell {
+  /* Keep Leaflet controls below the floating search and filter panel. */
+  isolation: isolate;
   position: absolute;
   inset: 0;
 }
@@ -53,6 +55,18 @@
 
 .map .leaflet-top {
   top: 64px;
+}
+
+/* Leave room for My location on the right and visible zoom controls on the left. */
+.explore-map > .active-filter-chip {
+  max-width: calc(100% - 76px);
+}
+
+@media not all and (pointer: coarse) {
+  .explore-map > .active-filter-chip {
+    left: 64px;
+    max-width: calc(100% - 128px);
+  }
 }
 
 .map .leaflet-bar {
@@ -302,4 +316,32 @@
 
 .map-legend-dot.no-go {
   background: var(--muted);
+}
+
+.map-result-status {
+  position: absolute;
+  z-index: 500;
+  bottom: 28px;
+  left: 12px;
+  max-width: calc(100% - var(--fab-size) - 52px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.map-result-status :is(button, a) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  background: transparent;
+  padding: 0;
+  color: var(--accent-text);
+  font-size: inherit;
 }

@@ -95,6 +95,18 @@
   animation: slideUpFade 0.18s ease;
 }
 
+@media (min-width: 480px) and (max-height: 480px) {
+  .filter-panel:has(label + label) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 12px;
+    gap: 4px 12px;
+  }
+
+  .filter-panel-head {
+    grid-column: 1 / -1;
+  }
+}
+
 .filter-panel-head {
   display: flex;
   align-items: center;
@@ -115,6 +127,7 @@
 }
 
 .filter-panel label {
+  min-width: 0;
   display: grid;
   gap: 6px;
 }
@@ -127,7 +140,9 @@
 
 .active-filter-chip {
   align-self: flex-start;
-  min-height: 34px;
+  min-height: var(--touch-target);
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin-bottom: 12px;
   padding: 0 14px;
   gap: 6px;
@@ -151,6 +166,10 @@
 }
 
 .results-count {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
   margin: -4px 4px -6px;
   color: var(--muted);
   font-size: var(--font-size-sm);

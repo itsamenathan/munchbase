@@ -87,7 +87,7 @@ export function AddRestaurantsPanel({
           aria-label="Search for a restaurant to add"
           value={placeQuery}
           onChange={(e) => setPlaceQuery(e.target.value)}
-          placeholder="Search for a restaurant"
+          placeholder="Restaurant"
         />
         <button type="submit">Search</button>
       </form>

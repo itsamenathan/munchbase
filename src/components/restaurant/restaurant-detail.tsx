@@ -374,17 +374,17 @@ export function RestaurantDetail({
             </div>
           </form>
           <details className="danger-zone">
-            <summary>Name, location, and delete</summary>
+            <summary>Name and location</summary>
             <form action="/mutate" method="post" className="stack-form">
               <input type="hidden" name="__action" value="updateRestaurantMetadata" />
               <input type="hidden" name="restaurantId" value={entry.id} />
-              <p className="microcopy">Changing these fields can move this restaurant on the Map and affect search labels.</p>
-              <input name="name" defaultValue={entry.name} required placeholder="Restaurant name" />
-              <input name="address" defaultValue={entry.address ?? ""} placeholder="Address" />
+              <p className="microcopy">Update details saves the name and location separately from notes and ratings.</p>
+              <label>Restaurant name<input name="name" defaultValue={entry.name} required /></label>
+              <label>Address<input name="address" defaultValue={entry.address ?? ""} /></label>
               <div className="coordinate-row">
                 <div className="split">
-                  <input ref={latInputRef} name="lat" defaultValue={entry.lat ?? ""} inputMode="decimal" placeholder="Lat" />
-                  <input ref={lonInputRef} name="lon" defaultValue={entry.lon ?? ""} inputMode="decimal" placeholder="Lon" />
+                  <label>Latitude<input ref={latInputRef} name="lat" defaultValue={entry.lat ?? ""} inputMode="decimal" /></label>
+                  <label>Longitude<input ref={lonInputRef} name="lon" defaultValue={entry.lon ?? ""} inputMode="decimal" /></label>
                 </div>
                 <button
                   type="button"
@@ -400,6 +400,10 @@ export function RestaurantDetail({
               {locationStatus ? <p className="microcopy" aria-live="polite">{locationStatus}</p> : null}
               <button>Update details</button>
             </form>
+          </details>
+          <details className="danger-zone">
+            <summary>Delete restaurant</summary>
+            <p className="microcopy">Deleting this restaurant permanently removes its Check-ins, ratings, and photos.</p>
             {online ? (
               <form
                 action="/mutate"

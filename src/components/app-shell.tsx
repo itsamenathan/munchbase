@@ -193,7 +193,10 @@ export default function AppShell({
 
   // Matches the 760px breakpoint in layout.css. Phones show a Restaurant or List settings in place of the list;
   // wider screens show it beside the list. Only the one that is visible is rendered.
-  const isSplitLayout = useMediaQuery("(min-width: 760px)");
+  // Keep one editor mounted across rotation, including uncontrolled rating fields
+  // and the original values used for conflict detection. CSS hides the feed on phones.
+  const wideLayout = useMediaQuery("(min-width: 760px)");
+  const renderDetailInPane = wideLayout || Boolean(selectedEntryId && initialEntryEdit);
 
   // Not while changes are waiting to sync (a refresh would replace them with the server's older copy) or while editing.
   useRefreshOnReturn(navigate.refresh, online && queuedCount === 0 && !initialEntryEdit);
@@ -379,16 +382,15 @@ export default function AppShell({
   // Declared after the close handlers so they are initialized when this effect's
   // dependency array is evaluated during render.
   useEffect(() => {
-    if (!adminOpen && !addListOpen && !activePhotoId) return;
+    if (!adminOpen && !activePhotoId) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (activePhotoId) closePhoto();
-      else if (adminOpen) closeAdmin();
-      else closeAddList();
+      else closeAdmin();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activePhotoId, addListOpen, adminOpen, closeAddList, closeAdmin, closePhoto]);
+  }, [activePhotoId, adminOpen, closeAdmin, closePhoto]);
 
   const addListOpenedInApp = useCallback(() => addListOpenedInAppRef.current, []);
   const markPendingEditRefresh = useCallback(() => {
@@ -542,7 +544,7 @@ export default function AppShell({
           onOpenAdmin={openAdmin}
         />
 
-        {isSplitLayout ? null : settingsOpen ? (
+        {renderDetailInPane ? null : settingsOpen ? (
           <section className="mobile-detail-view">
             <ListSettingsPanel state={activeState} onClose={closeSettings} />
           </section>
@@ -564,7 +566,7 @@ export default function AppShell({
           </section>
         ) : null}
 
-        <div className={settingsOpen || selectedEntry ? "mobile-hidden-when-detail" : undefined}>
+        <div className={settingsOpen || (selectedEntry && !initialEntryEdit) ? "mobile-hidden-when-detail" : undefined}>
           {activeTab === "lists" && !settingsOpen ? (
             <section className="mobile-lists-view">
               <SidebarContent
@@ -589,7 +591,7 @@ export default function AppShell({
                 }}
               />
               <section className="detail">
-                {!isSplitLayout ? null : selectedEntry ? (
+                {!renderDetailInPane ? null : selectedEntry ? (
                   <RestaurantDetailPane
                     restaurant={selectedEntry}
                     state={activeState}
@@ -618,7 +620,7 @@ export default function AppShell({
               filter={filter}
               definitions={activeDefinitions}
               locationCoords={locationCoords}
-              showMap={activeTab === "map"}
+              showMap={activeTab === "map" && !selectedEntry}
               activeListName={activeListName}
               selectedRestaurantId={selectedEntry?.id ?? null}
               pendingRestaurantIds={pendingRestaurantIds}
@@ -628,7 +630,7 @@ export default function AppShell({
               onSelectRestaurant={selectEntry}
               onSelectFromMap={openEntryFromMap}
               detail={
-                !isSplitLayout ? null : settingsOpen ? (
+                !renderDetailInPane ? null : settingsOpen ? (
                   <ListSettingsPanel state={activeState} onClose={closeSettings} />
                 ) : selectedEntry ? (
                   <RestaurantDetailPane

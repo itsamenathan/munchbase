@@ -87,8 +87,13 @@ export function ExploreView({
   /** Right-hand pane: List settings, Restaurant detail, or the empty state. */
   detail: ReactNode;
 }) {
-  const { query, filterDefinition, filterValue, filtersOpen, selectedFilterDefinition } = filter;
-  const isFiltered = Boolean(query || filterDefinition);
+  const { query, filterDefinition, filterValue, filtersOpen, selectedFilterDefinition, ratingFilterActive } = filter;
+  const isFiltered = Boolean(query || ratingFilterActive);
+  const sections = showMap ? [] : buildSections(filter, locationCoords);
+  const singleList = sections.length === 1 && !sections[0].showDistance;
+  const valueLabel = selectedFilterDefinition?.type === "boolean"
+    ? (filterValue === "true" ? "Yes" : "No")
+    : filterValue;
 
   return (
     <div className={`explore-view${showMap ? " explore-map" : ""}`}>
@@ -101,19 +106,19 @@ export function ExploreView({
             aria-label="Search restaurants"
             value={query}
             onChange={(e) => filter.setQuery(e.target.value)}
-            placeholder="Search restaurants, notes, tips"
+            placeholder="Search restaurants"
           />
         </label>
         <button
           type="button"
-          className={`filter-toggle ${filterDefinition ? "active" : ""}`}
+          className={`filter-toggle ${ratingFilterActive ? "active" : ""}`}
           onClick={() => filter.setFiltersOpen((open) => !open)}
-          aria-label={filterDefinition ? "Open active Explore filters" : "Open Explore filters"}
+          aria-label={ratingFilterActive ? "Open active Explore filters" : "Open Explore filters"}
           aria-expanded={filtersOpen}
           aria-controls="explore-filters"
         >
           <SlidersHorizontal size={18} />
-          <span>{filterDefinition ? "Filtered" : "Filter"}</span>
+          <span>{ratingFilterActive ? "Filtered" : "Filter"}</span>
         </button>
         <button
           type="button"
@@ -173,17 +178,18 @@ export function ExploreView({
             </label>
           ) : null}
         </section>
-      ) : filterDefinition && selectedFilterDefinition ? (
+      ) : ratingFilterActive && selectedFilterDefinition ? (
         <button type="button" className="active-filter-chip" onClick={() => filter.setFiltersOpen(true)}>
           <SlidersHorizontal size={14} />
-          {selectedFilterDefinition.name}
-          {filterValue ? `: ${filterValue}` : ""}
+          {selectedFilterDefinition.name}: {valueLabel}
         </button>
       ) : null}
 
       {showMap ? (
         <MapView
           restaurants={filter.restaurants}
+          activeListId={state.activeListId}
+          onClearFilters={isFiltered ? filter.clearAll : undefined}
           globalRatingDefinitions={state.globalRatingDefinitions}
           goBackDefinitionId={state.globalRatingDefinitions.find((d) => d.presetKey === "go_back" && d.active)?.id ?? null}
           onSelectRestaurant={onSelectFromMap}
@@ -194,8 +200,11 @@ export function ExploreView({
             <h3 className="results-heading">{activeListName}</h3>
             {filter.restaurants.length > 0 ? (
               <p className="results-count">
-                {filter.restaurants.length} {filter.restaurants.length === 1 ? "restaurant" : "restaurants"}
-                {isFiltered ? " match" : ""}
+                <span>
+                  {filter.restaurants.length} {filter.restaurants.length === 1 ? "restaurant" : "restaurants"}
+                  {isFiltered ? (filter.restaurants.length === 1 ? " matches" : " match") : ""}
+                </span>
+                {singleList ? <span>{sections[0].detail}</span> : null}
               </p>
             ) : null}
             {filter.restaurants.length === 0 ? (
@@ -210,12 +219,14 @@ export function ExploreView({
                 ) : undefined}
               />
             ) : (
-              buildSections(filter, locationCoords).map((section) => (
+              sections.map((section) => (
                 <div className="restaurant-section" key={section.label}>
-                  <div className="restaurant-section-heading">
-                    <strong>{section.label}</strong>
-                    <span>{section.detail}</span>
-                  </div>
+                  {!singleList ? (
+                    <div className="restaurant-section-heading">
+                      <strong>{section.label}</strong>
+                      <span>{section.detail}</span>
+                    </div>
+                  ) : null}
                   <div className="restaurant-group">
                   {section.restaurants.map((restaurant) => (
                     <RestaurantRow

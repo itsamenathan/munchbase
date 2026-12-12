@@ -92,7 +92,9 @@ export function SidebarContent({
         <button
           type="button"
           className="ghost-button add-list-button"
-          onClick={() => {
+          onClick={(event) => {
+            // Safari does not focus tapped buttons. Give the dialog a return target.
+            event.currentTarget.focus({ preventScroll: true });
             onOpenAddList();
             onCloseDrawer?.();
           }}

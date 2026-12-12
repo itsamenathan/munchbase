@@ -10,10 +10,8 @@
   animation: fadeIn 0.2s ease;
 }
 
-.add-list-backdrop {
-  z-index: var(--z-modal);
-  align-items: flex-end;
-  justify-content: center;
+.add-list-modal::backdrop {
+  background: var(--overlay-bg);
 }
 
 .drawer,
@@ -226,9 +224,15 @@
 
 /* ---- Add list wizard ----------------------------------------------------- */
 
-.add-list-modal {
+.add-list-modal[open] {
+  margin: auto auto 0;
+  color: var(--ink);
+  border: 0;
+  max-width: 100%;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 84px;
   width: min(600px, 100%);
-  max-height: calc(100svh - var(--safe-inset-top) - 24px);
+  max-height: calc(100dvh - var(--safe-inset-top) - 24px);
   overflow-y: auto;
   display: grid;
   gap: 14px;
@@ -343,6 +347,11 @@
 }
 
 .add-list-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--paper);
   grid-template-columns: 1fr 1.6fr;
 }
 
@@ -356,12 +365,8 @@
 }
 
 @media (min-width: 760px) {
-  .add-list-backdrop {
-    align-items: center;
-    padding: var(--space-4);
-  }
-
-  .add-list-modal {
+  .add-list-modal[open] {
+    margin: auto;
     border-radius: var(--radius-lg);
     animation: scaleIn 0.2s ease;
   }
