@@ -2,6 +2,7 @@
 // that someone else changed a field first). Each posted `note:<id>` and
 // `rating:<id>` field travels with a `base:<same key>` field holding the value it
 // had when editing began.
+import { returnLabels, returnRating } from "@/lib/return-rating";
 import { parseNotes } from "@/lib/note-sections";
 import { parseRatingValues, serializeRatingValues } from "@/lib/ratings";
 import type { RatingDefinition } from "@/lib/types";
@@ -117,6 +118,7 @@ export function ratingValuesFromForm(formData: FormData, definitions: RatingDefi
 
 /** Plain-text label for a conflicting value, for the conflict message. */
 export function describeConflictValue(definition: RatingDefinition | null, current: string) {
+  if (definition?.presetKey === "go_back") return returnLabels[returnRating(current)];
   if (!current.trim()) return "empty";
   if (!definition) return current.trim();
   if (definition.type === "boolean") return current === "true" ? "Yes" : "No";

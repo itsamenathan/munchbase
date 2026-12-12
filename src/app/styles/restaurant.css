@@ -974,13 +974,6 @@
   outline-offset: 2px;
 }
 
-/* The Go back toggle reads as a positive yes. */
-.rating-choice-group[aria-label="Go Back"] input:checked + span {
-  border-color: var(--positive);
-  background: var(--positive-soft);
-  color: var(--positive);
-}
-
 .list-toggle-grid {
   display: grid;
   gap: 8px;
@@ -1138,3 +1131,15 @@
 .conflict-actions button {
   min-height: var(--touch-target-sm);
 }
+
+.discard-dialog {
+  width: min(360px, calc(100% - 32px));
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  padding: 20px;
+}
+
+.discard-dialog h3 { margin: 0; }
+.discard-dialog::backdrop { background: rgb(0 0 0 / 45%); }
