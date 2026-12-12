@@ -45,7 +45,8 @@ export function useRestaurantFilter({ restaurants: source, definitions, location
     return () => document.removeEventListener("keydown", handleEscape);
   }, [filtersOpen]);
 
-  const selectedFilterDefinition = definitions.find((d) => String(d.id) === filterDefinition);
+  const selectedFilterDefinition = definitions.find((d) => d.active && String(d.id) === filterDefinition);
+  const ratingFilterActive = Boolean(selectedFilterDefinition && filterValue);
 
   const restaurants = useMemo(() => {
     const needle = normalize(query);
@@ -58,8 +59,7 @@ export function useRestaurantFilter({ restaurants: source, definitions, location
         haystack.includes(needle) ||
         needleTokens.every((nw) => haystackTokens.some((hw) => hw.includes(nw)));
       const ratingMatch =
-        !filterDefinition ||
-        !filterValue ||
+        !ratingFilterActive ||
         r.ratings.some(
           (rating) =>
             String(rating.definitionId) === filterDefinition &&
@@ -70,7 +70,7 @@ export function useRestaurantFilter({ restaurants: source, definitions, location
         );
       return textMatch && ratingMatch;
     }).sort((a, b) => compareRestaurantNames(a.name, b.name));
-  }, [source, filterDefinition, filterValue, query, selectedFilterDefinition]);
+  }, [source, filterDefinition, filterValue, query, selectedFilterDefinition, ratingFilterActive]);
 
   const distances = useMemo(() => {
     const byId = new globalThis.Map<number, number>();
@@ -119,6 +119,7 @@ export function useRestaurantFilter({ restaurants: source, definitions, location
     filtersOpen,
     setFiltersOpen,
     selectedFilterDefinition,
+    ratingFilterActive,
     clearRatingFilter,
     clearAll,
     restaurants,

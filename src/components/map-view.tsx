@@ -2,6 +2,8 @@
 
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
+import Link from "next/link";
+import { tabHref } from "@/lib/routes";
 import { useEffect, useState } from "react";
 import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 import { Crosshair, Star, DollarSign } from "lucide-react";
@@ -26,17 +28,59 @@ function markerIcon(goBackDefinitionId: number | null, ratings: Restaurant["rati
   return value === "true" ? goBackIcon : noGoIcon;
 }
 
-function MapStateTracker() {
-  const map = useMap();
+// Keep viewport updates local. Re-rendering every marker on moveend can
+// reposition an open popup, which pans the map and fires moveend again.
+function MapResults({ map, points, showLegend, hasRestaurants, activeListId, onClearFilters }: {
+  map: L.Map;
+  points: L.LatLngTuple[];
+  showLegend: boolean;
+  hasRestaurants: boolean;
+  activeListId: number | null;
+  onClearFilters?: () => void;
+}) {
+  const [bounds, setBounds] = useState(() => map.getBounds());
   useEffect(() => {
     const save = () => {
       const c = map.getCenter();
       savedMapState = { center: [c.lat, c.lng], zoom: map.getZoom() };
+      setBounds(map.getBounds());
     };
     map.on("moveend", save);
     return () => { map.off("moveend", save); };
   }, [map]);
-  return null;
+
+  if (points.some((point) => bounds.contains(point))) {
+    return showLegend ? (
+      <ul className="map-legend" aria-label="Pin colors">
+        <li><span className="map-legend-dot go-back" aria-hidden="true" />Go back</li>
+        <li><span className="map-legend-dot no-go" aria-hidden="true" />Not going back</li>
+        <li><span className="map-legend-dot" aria-hidden="true" />Not rated</li>
+      </ul>
+    ) : null;
+  }
+
+  return (
+    <div className="map-result-status" role="status">
+      {points.length ? (
+        <>
+          No pins in view
+          <button type="button" onClick={() => map.fitBounds(points, { padding: [32, 64], maxZoom: 16 })}>
+            Show results
+          </button>
+        </>
+      ) : !hasRestaurants && onClearFilters ? (
+        <>
+          No matches
+          <button type="button" onClick={onClearFilters}>Clear filters</button>
+        </>
+      ) : (
+        <>
+          {hasRestaurants ? "No saved locations" : "No restaurants yet"}
+          <Link href={tabHref("explore", activeListId)}>Explore</Link>
+        </>
+      )}
+    </div>
+  );
 }
 
 function LocateControl() {
@@ -167,16 +211,21 @@ function RestaurantPopup({
 
 export default function MapView({
   restaurants,
+  activeListId,
+  onClearFilters,
   globalRatingDefinitions,
   goBackDefinitionId,
   onSelectRestaurant,
 }: {
   restaurants: Restaurant[];
+  activeListId: number | null;
+  onClearFilters?: () => void;
   globalRatingDefinitions: RatingDefinition[];
   goBackDefinitionId: number | null;
   onSelectRestaurant: (id: number) => void;
 }) {
   const withCoords = restaurants.filter((r) => r.lat !== null && r.lon !== null);
+  const [map, setMap] = useState<L.Map | null>(null);
   const defaultCenter: [number, number] = withCoords[0] ? [withCoords[0].lat!, withCoords[0].lon!] : [39.5, -98.35];
   const defaultZoom = withCoords[0] ? 12 : 4;
 
@@ -185,19 +234,21 @@ export default function MapView({
 
   return (
     <div className="map-shell">
-      {goBackDefinitionId !== null ? (
-        <ul className="map-legend" aria-label="Pin colors">
-          <li><span className="map-legend-dot go-back" aria-hidden="true" />Go back</li>
-          <li><span className="map-legend-dot no-go" aria-hidden="true" />Not going back</li>
-          <li><span className="map-legend-dot" aria-hidden="true" />Not rated</li>
-        </ul>
-      ) : null}
-      <MapContainer center={initialCenter} zoom={initialZoom} className="map">
+      {map && (
+        <MapResults
+          map={map}
+          points={withCoords.map((r) => [r.lat!, r.lon!])}
+          showLegend={goBackDefinitionId !== null}
+          hasRestaurants={restaurants.length > 0}
+          activeListId={activeListId}
+          onClearFilters={onClearFilters}
+        />
+      )}
+      <MapContainer ref={setMap} center={initialCenter} zoom={initialZoom} className="map">
         <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url={process.env.NEXT_PUBLIC_TILE_URL ?? "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"}
       />
-        <MapStateTracker />
         <LocationMarker />
         <LocateControl />
         {withCoords.map((restaurant) => (

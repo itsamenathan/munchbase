@@ -152,9 +152,8 @@ export function CheckInForm({ entry }: { entry: Restaurant }) {
       <input type="hidden" name="__action" value="createCheckIn" />
       <input type="hidden" name="restaurantId" value={entry.id} />
       <div className="checkin-new-row">
-        <label className="datetime-field checkin-datetime">
-          <span className="checkin-new-icon" aria-hidden="true"><CalendarPlus size={17} /></span>
-          <span className="sr-only">Visit time</span>
+        <label className="datetime-field compact">
+          <span>Visit time</span>
           <input name="visitedAt" type="datetime-local" defaultValue={localDateTimeInputValue()} />
         </label>
         <button className="checkin-log-btn">Log visit</button>

@@ -39,6 +39,16 @@
 }
 
 @media (max-width: 759px) {
+  .app.is-editing .explore-view > :not(.content-grid),
+  .app.is-editing .content-grid > :not(.detail) {
+    display: none;
+  }
+
+  .app.is-editing .content-grid > .detail {
+    display: block;
+    padding-top: 4px;
+  }
+
   .mobile-hidden-when-detail {
     display: none !important;
   }

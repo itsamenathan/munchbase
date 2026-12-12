@@ -255,6 +255,8 @@
 
 .past-visit-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
   gap: 10px;
   padding: 12px;
   border-radius: var(--radius);
@@ -270,8 +272,16 @@
 }
 
 .checkin-new-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
   gap: 8px;
+}
+
+@container (min-width: 360px) {
+  .checkin-new-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 
 .datetime-field {
@@ -282,22 +292,8 @@
   align-items: center;
 }
 
-.checkin-new-icon {
-  position: absolute;
-  left: 14px;
-  display: grid;
-  color: var(--muted);
-  pointer-events: none;
-}
-
-.checkin-datetime input {
-  min-width: 0;
-  padding-left: 42px;
-}
-
 .checkin-log-btn {
-  flex-shrink: 0;
-  background: var(--field);
+  background: var(--panel);
   color: var(--accent-text);
 }
 
@@ -1085,10 +1081,22 @@
   width: 100%;
 }
 
+.danger-zone label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.danger-zone label input {
+  min-width: 0;
+  font-weight: 400;
+}
+
 .coordinate-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: end;
   gap: 8px;
 }
 
