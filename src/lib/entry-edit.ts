@@ -122,3 +122,39 @@ export function describeConflictValue(definition: RatingDefinition | null, curre
   if (definition.type === "boolean") return current === "true" ? "Yes" : "No";
   return parseRatingValues(definition, current).join(", ") || "empty";
 }
+
+/** Both editors advance the base. Only "Use their version" replaces draft values. */
+export function resolveEditConflict(fields: EditConflict[], choice: "keep" | "discard") {
+  const base: EditBase = { notes: {}, ratings: {} };
+  const replacements: EditBase = { notes: {}, ratings: {} };
+  for (const { key, current } of fields) {
+    const [kind, rawId] = key.split(":");
+    const id = Number(rawId);
+    if (kind === "note") {
+      base.notes[id] = current.trim();
+      if (choice === "discard") replacements.notes[id] = current;
+    } else if (kind === "rating") {
+      base.ratings[id] = current;
+      if (choice === "discard") replacements.ratings[id] = current;
+    }
+  }
+  return { base, replacements };
+}
+
+/** A queued edit is already pruned. Omit accepted fields so a later change cannot overwrite them. */
+export function resolveQueuedEdit(form: FormData, fields: EditConflict[], choice: "keep" | "discard") {
+  const { base, replacements } = resolveEditConflict(fields, choice);
+  for (const kind of ["note", "rating"] as const) {
+    const section = kind === "note" ? "notes" : "ratings";
+    for (const [id, value] of Object.entries(base[section])) {
+      const key = kind + ":" + id;
+      if (Object.hasOwn(replacements[section], id)) {
+        form.delete(key);
+        form.delete(BASE_PREFIX + key);
+      } else {
+        form.set(BASE_PREFIX + key, value);
+      }
+    }
+  }
+  return form;
+}

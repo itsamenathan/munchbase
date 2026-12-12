@@ -10,7 +10,7 @@ import { RestaurantPhotos } from "./restaurant-photos";
 import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition, repeatedIcon } from "./rating-common";
 import { useAppMutation } from "@/hooks/use-app-mutation";
 import { useEditSession } from "@/hooks/use-edit-session";
-import { ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
+import { resolveEditConflict, ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
 import type { AppState, NoteSectionDefinition, RatingValue, Restaurant } from "@/lib/types";
 
 const NOTE_PRESET_PLACEHOLDERS: Record<string, string> = Object.fromEntries(
@@ -187,31 +187,14 @@ export function RestaurantDetail({
 
   const conflictFields = conflict && conflict.restaurantId === entry.id ? conflict.fields : [];
 
-  // Their version becomes the starting point, so the next save replaces it with mine.
-  const rebaseConflicts = () => {
-    setEditBase((previous) => {
-      const next: EditBase = { notes: { ...previous.notes }, ratings: { ...previous.ratings } };
-      for (const field of conflictFields) {
-        const id = Number(field.key.split(":")[1]);
-        if (field.key.startsWith("note:")) next.notes[id] = field.current.trim();
-        else next.ratings[id] = field.current;
-      }
-      return next;
-    });
-  };
-
-  const keepMyChanges = () => {
-    rebaseConflicts();
-    setConflict(null);
-  };
-
-  const useTheirVersion = () => {
-    const theirRatings: Record<number, string> = {};
-    for (const field of conflictFields) {
-      const id = Number(field.key.split(":")[1]);
-      if (field.key.startsWith("note:")) setNoteValues((previous) => ({ ...previous, [id]: field.current }));
-      else theirRatings[id] = field.current;
-    }
+  const resolveConflict = (choice: "keep" | "discard") => {
+    const { base, replacements } = resolveEditConflict(conflictFields, choice);
+    setEditBase((previous) => ({
+      notes: { ...previous.notes, ...base.notes },
+      ratings: { ...previous.ratings, ...base.ratings },
+    }));
+    setNoteValues((previous) => ({ ...previous, ...replacements.notes }));
+    const theirRatings = replacements.ratings;
     if (Object.keys(theirRatings).length && formRef.current) {
       // Rating inputs keep their own state, so rebuild them from what is selected now plus their values.
       const merged = { ...ratingValuesFromForm(new FormData(formRef.current), editableRatingDefinitions), ...theirRatings };
@@ -223,7 +206,6 @@ export function RestaurantDetail({
       });
       setRatingsKey((key) => key + 1);
     }
-    rebaseConflicts();
     setConflict(null);
   };
 
@@ -335,8 +317,8 @@ export function RestaurantDetail({
                   ))}
                 </ul>
                 <div className="conflict-actions">
-                  <button type="button" onClick={keepMyChanges}>Keep my changes</button>
-                  <button type="button" className="ghost-button" onClick={useTheirVersion}>Use their version</button>
+                  <button type="button" onClick={() => resolveConflict("keep")}>Keep my changes</button>
+                  <button type="button" className="ghost-button" onClick={() => resolveConflict("discard")}>Use their version</button>
                 </div>
               </div>
             ) : null}

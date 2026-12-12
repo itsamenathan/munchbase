@@ -17,13 +17,13 @@ import {
   getOfflineMetadata,
   getQueuedActions,
   markOfflineDataSynced,
-  rebaseQueuedAction,
+  resolveQueuedConflict,
   removeQueuedAction,
   restaurantIdFromQueuedAction,
   updateQueuedActionFailure,
   type SerializedFormData,
 } from "@/lib/offline-db";
-import { BASE_PREFIX, type EditConflict } from "@/lib/entry-edit";
+import type { EditConflict } from "@/lib/entry-edit";
 import { restoreMutationFormData } from "@/lib/offline-mutations";
 import { submitMutationData } from "@/lib/mutation-client";
 import { CSRF_FIELD } from "@/lib/csrf-constants";
@@ -41,7 +41,7 @@ type NetworkState = {
   syncedMessage: string | null;
   syncError: string | null;
   syncConflict: SyncConflict | null;
-  /** "keep" sends the queued edit over theirs; "discard" drops it and reloads the server's version. */
+  /** "keep" sends the queued edit over theirs; "discard" accepts only conflicting fields. */
   resolveSyncConflict: (choice: "keep" | "discard") => Promise<void>;
   syncing: boolean;
   lastSyncedAt: number | null;
@@ -264,15 +264,7 @@ export function NetworkProvider({
 
   const resolveSyncConflict = useCallback(async (choice: "keep" | "discard") => {
     if (!syncConflict) return;
-    if (choice === "keep") {
-      // Their values become this edit's starting point, so it now replaces them.
-      await rebaseQueuedAction(
-        syncConflict.actionId,
-        syncConflict.fields.map((field): [string, string] => [BASE_PREFIX + field.key, field.current]),
-      );
-    } else {
-      await removeQueuedAction(syncConflict.actionId);
-    }
+    await resolveQueuedConflict(syncConflict.actionId, syncConflict.fields, choice);
     setSyncConflict(null);
     await refreshQueueState().catch(() => undefined);
     if (choice === "discard") router.refresh();
