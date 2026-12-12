@@ -18,14 +18,11 @@ import {
   getQueuedActions,
   markOfflineDataSynced,
   resolveQueuedConflict,
-  removeQueuedAction,
   restaurantIdFromQueuedAction,
-  updateQueuedActionFailure,
   type SerializedFormData,
 } from "@/lib/offline-db";
 import type { EditConflict } from "@/lib/entry-edit";
-import { restoreMutationFormData } from "@/lib/offline-mutations";
-import { submitMutationData } from "@/lib/mutation-client";
+import { replayQueue } from "@/lib/offline-replay";
 import { CSRF_FIELD } from "@/lib/csrf-constants";
 import { readCsrfToken } from "@/lib/csrf-client";
 import type { AppState } from "@/lib/types";
@@ -60,18 +57,6 @@ const NetworkContext = createContext<NetworkState | null>(null);
 
 function onlineSnapshot() {
   return navigator.onLine;
-}
-
-async function submitQueuedMutation(formData: FormData) {
-  try {
-    return await submitMutationData(formData);
-  } catch (error) {
-    // Only a failed fetch (TypeError) is retried. Any other error means the server answered,
-    // so the mutation may already have run and must not be submitted again.
-    if (!(error instanceof TypeError)) throw error;
-    await new Promise((resolve) => window.setTimeout(resolve, 1000));
-    return submitMutationData(formData);
-  }
 }
 
 export function NetworkProvider({
@@ -214,35 +199,13 @@ export function NetworkProvider({
     setSyncConflict(null);
 
     void (async () => {
-      let succeeded = 0;
       try {
-        const actions = await getQueuedActions(userId);
-        for (const action of actions) {
-          const formData = restoreMutationFormData(action.payload);
-          formData.set(CSRF_FIELD, readCsrfToken());
-          formData.set("__mutationId", action.mutationId || createOfflineMutationId());
-          try {
-            const result = await submitQueuedMutation(formData);
-            if (!result.ok && result.code === "conflict") {
-              // Keep the edit queued and ask; the rest of the queue waits behind it.
-              await updateQueuedActionFailure(action.id, result.message);
-              setSyncConflict({ actionId: action.id, message: result.message, fields: result.conflicts ?? [] });
-              break;
-            }
-            if (!result.ok) {
-              await updateQueuedActionFailure(action.id, result.message);
-              setSyncError(result.message);
-              break;
-            }
-            await removeQueuedAction(action.id);
-            succeeded++;
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "Sync failed.";
-            await updateQueuedActionFailure(action.id, message);
-            setSyncError(message);
-            setOriginAvailable(false);
-            break;
-          }
+        const { succeeded, blocker } = await replayQueue(userId);
+        if (blocker?.kind === "conflict") {
+          setSyncConflict(blocker);
+        } else if (blocker) {
+          setSyncError(blocker.message);
+          if (blocker.kind === "network") setOriginAvailable(false);
         }
         if (succeeded) {
           await markOfflineDataSynced(userId);
