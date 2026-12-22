@@ -1,4 +1,5 @@
 import { localDateTimeInputValue } from "@/lib/datetime";
+import { readLatitude, readLongitude } from "@/lib/coordinates";
 import { buildNotes } from "@/lib/note-sections";
 import type { SerializedFormData } from "@/lib/offline-db";
 import { serializeRatingValues, validateRatingValue } from "@/lib/ratings";
@@ -109,16 +110,8 @@ function updateMetadata(state: AppState, payload: SerializedFormData) {
   if (!restaurant) throw new Error("Restaurant not found in the offline cache.");
   const name = value(payload, "name").trim();
   if (!name) throw new Error("Restaurant name is required.");
-  const latValue = value(payload, "lat").trim();
-  const lonValue = value(payload, "lon").trim();
-  const lat = latValue ? Number(latValue) : null;
-  const lon = lonValue ? Number(lonValue) : null;
-  if (lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) {
-    throw new Error("Latitude must be between -90 and 90.");
-  }
-  if (lon !== null && (!Number.isFinite(lon) || lon < -180 || lon > 180)) {
-    throw new Error("Longitude must be between -180 and 180.");
-  }
+  const lat = readLatitude(value(payload, "lat"));
+  const lon = readLongitude(value(payload, "lon"));
   return replaceRestaurant(state, {
     ...restaurant,
     name,

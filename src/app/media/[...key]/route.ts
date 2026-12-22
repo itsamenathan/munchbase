@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
+import { getDb } from "@/lib/db";
 import { mediaTypeForStorageKey, resolvePhotoStoragePath } from "@/lib/restaurant-photos";
 
 export async function GET(_: Request, { params }: { params: Promise<{ key: string[] }> }) {
@@ -11,6 +12,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ key: strin
 
   const { key } = await params;
   const storageKey = key.join("/");
+
+  // A file whose photo was deleted must not stay reachable through its old URL.
+  const saved = getDb()
+    .prepare("SELECT 1 FROM restaurant_photos WHERE ? IN (storage_key, thumbnail_storage_key, original_storage_key)")
+    .get(storageKey);
+  if (!saved) return new NextResponse("Not found", { status: 404 });
 
   try {
     const filePath = resolvePhotoStoragePath(storageKey);

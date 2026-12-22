@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { useToast } from "@/hooks/use-toast";
-import { returnLabels, returnRating } from "@/lib/return-rating";
+import { ratingSentence, ratingText, returnLabels, returnRating } from "@/lib/rating-text";
 import L from "leaflet";
 import Link from "next/link";
 import { tabHref } from "@/lib/routes";
@@ -185,7 +185,7 @@ function RestaurantPopup({
     .filter((d) => d.active && d.presetKey !== "go_back")
     .flatMap((d) => {
       const value = restaurant.ratings.find((r) => r.definitionId === d.id)?.value;
-      return value ? [{ definition: d, value }] : [];
+      return value && ratingText(d, value) ? [{ definition: d, value }] : [];
     });
 
   return (
@@ -213,9 +213,8 @@ function RestaurantPopup({
                 </span>
               );
             }
-            const displayValue = value === "true" ? "Yes" : value === "false" ? "No" : value;
             return (
-              <span key={definition.id} className="map-popup-badge">{definition.name}: {displayValue}</span>
+              <span key={definition.id} className="map-popup-badge">{ratingSentence(definition, value)}</span>
             );
           })}
         </div>

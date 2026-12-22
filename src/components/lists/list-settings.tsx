@@ -1,4 +1,4 @@
-import { returnTitle } from "@/lib/return-rating";
+import { ratingTitle } from "@/lib/rating-text";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CopyCheck, GripVertical, ListChecks, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Star, StickyNote, Tag, ToggleRight, Trash2 } from "lucide-react";
@@ -240,7 +240,7 @@ export function ListSettingsPanel({ state, onClose }: { state: AppState; onClose
             <PanelTitle icon={<Star size={17} />} title="Built-ins" detail="Common ratings shown for every restaurant." />
             <div className="preset-grid">
               {RATING_PRESETS.map((preset) => {
-                const title = preset.key === "go_back" ? returnTitle : preset.name;
+                const title = ratingTitle({ presetKey: preset.key, name: preset.name });
                 const d = state.globalRatingDefinitions.find((item) => item.presetKey === preset.key);
                 const enabled = d?.active ?? false;
                 return (

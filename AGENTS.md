@@ -164,6 +164,9 @@ Cookie-based sessions. `currentUser()` in `src/lib/auth.ts` reads the session co
 | `src/components/explore/explore-view.tsx` | Explore toolbar, filters, results list, Map branch |
 | `src/hooks/use-overlay-route.ts` | Shared overlay open/close history handling |
 | `src/lib/ratings.ts` | Rating logic, preset definitions, value validation |
+| `src/lib/rating-text.ts` | What a rating says in words (title, value); used by badges, Map popups, filters and conflict messages |
+| `src/lib/restaurant-lifecycle.ts` | Adds and removes a Restaurant with its Place, List membership and photo files |
+| `src/lib/photon.ts` | Every Photon request: Place search, nearby places, reverse geocoding |
 | `src/lib/auth.ts` | Session creation/reading, password hashing |
 | `src/app/styles/tokens.css` | CSS custom properties (colors, spacing, etc.) |
 | `src/instrumentation.ts` | Next.js hooks: `register()` starts the OpenTelemetry SDK, `onRequestError` logs failed requests |

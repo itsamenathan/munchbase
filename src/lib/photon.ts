@@ -1,3 +1,5 @@
+import type { Coords } from "@/lib/distance";
+
 export type PhotonFeature = {
   geometry: { coordinates: [number, number] };
   properties: {
@@ -53,28 +55,80 @@ export function mapPhotonFeature(f: PhotonFeature): PlaceSearchResult {
   };
 }
 
-export async function reverseGeocodeAddress(lat: number, lon: number) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5_000);
+/** Photon did not answer, or answered with an error. */
+export class PlaceLookupError extends Error {
+  constructor(public readonly status: number | null) {
+    super("Place lookup failed.");
+    this.name = "PlaceLookupError";
+  }
+}
+
+const FOOD_TAGS = [
+  "amenity:restaurant",
+  "amenity:fast_food",
+  "amenity:cafe",
+  "amenity:bar",
+  "amenity:pub",
+  "amenity:food_court",
+];
+const LOOKUP_TIMEOUT_MS = 10_000;
+const LOCAL_RADIUS_KM = 50;
+const KM_PER_DEGREE_LAT = 111;
+
+function boxAround({ lat, lon }: Coords, radiusKm: number) {
+  const latDelta = radiusKm / KM_PER_DEGREE_LAT;
+  const lonDelta = radiusKm / (KM_PER_DEGREE_LAT * Math.cos((lat * Math.PI) / 180));
+  return [lon - lonDelta, lat - latDelta, lon + lonDelta, lat + latDelta].join(",");
+}
+
+async function photonFeatures(path: "api/" | "reverse", params: Array<[string, string]>, timeoutMs = LOOKUP_TIMEOUT_MS) {
+  const url = new URL(path, "https://photon.komoot.io/");
+  for (const [key, value] of [...params, ["lang", "en"]]) url.searchParams.append(key, value);
+  let response: Response;
   try {
-    const url = new URL("https://photon.komoot.io/reverse");
-    url.searchParams.set("lat", String(lat));
-    url.searchParams.set("lon", String(lon));
-    url.searchParams.set("radius", "0.25");
-    url.searchParams.set("limit", "1");
-    url.searchParams.set("lang", "en");
-    const response = await fetch(url, {
+    response = await fetch(url, {
       headers: { "User-Agent": process.env.OSM_USER_AGENT ?? "munchbase/0.1" },
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) return null;
-    const data = (await response.json()) as { features?: PhotonFeature[] };
-    const feature = data.features?.[0];
+    if (response.ok) return ((await response.json()) as { features?: PhotonFeature[] }).features ?? [];
+  } catch {
+    throw new PlaceLookupError(null);
+  }
+  throw new PlaceLookupError(response.status);
+}
+
+function near({ lat, lon }: Coords): Array<[string, string]> {
+  return [["lat", String(lat)], ["lon", String(lon)]];
+}
+
+/** Places matching `query`. With a location, results stay within 50 km unless `everywhere` is set. */
+export async function searchPlaces(query: string, location: Coords | null, everywhere: boolean) {
+  const params: Array<[string, string]> = [["q", query], ["limit", "20"]];
+  if (location) {
+    params.push(...near(location));
+    if (!everywhere) params.push(["bbox", boxAround(location, LOCAL_RADIUS_KM)]);
+  }
+  return (await photonFeatures("api/", params)).map(mapPhotonFeature);
+}
+
+/** Places to eat within 1 km, street-level proximity. */
+export async function nearbyPlaces(location: Coords) {
+  const features = await photonFeatures("reverse", [
+    ...near(location),
+    ["radius", "1"],
+    ["limit", "20"],
+    ...FOOD_TAGS.map((tag): [string, string] => ["osm_tag", tag]),
+  ]);
+  return features.filter((feature) => feature.properties.name).map(mapPhotonFeature);
+}
+
+/** The address at a position, or null when there is none or the lookup fails: it only fills in a blank. */
+export async function reverseGeocodeAddress(lat: number, lon: number) {
+  try {
+    const [feature] = await photonFeatures("reverse", [...near({ lat, lon }), ["radius", "0.25"], ["limit", "1"]], 5_000);
     if (!feature) return null;
     return buildPhotonAddress(feature.properties) || feature.properties.display_name || null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
