@@ -9,8 +9,8 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { googleMapsPlaceId, parseGoogleMapsUrlWithRedirects } from "@/lib/google-maps-url";
 import { reverseGeocodeAddress } from "@/lib/photon";
 import { deletePhotoFiles, saveRestaurantPhotoFiles } from "@/lib/restaurant-photos";
-import { normalizeRatingDefinition, presetByKey, serializeRatingValues, validateRatingValue } from "@/lib/ratings";
-import { BASE_PREFIX, describeConflictValue, normalizeSubmittedRating, sameNoteValue, sameRatingValue, type EditConflict } from "@/lib/entry-edit";
+import { normalizeRatingDefinition, presetByKey } from "@/lib/ratings";
+import { describeConflictValue, noteConflicts, noteField, ratingConflicts, ratingField, submittedNotes, submittedRatingIds, submittedRatingValue, type EditConflict } from "@/lib/entry-edit";
 import { buildNotes, parseNotes } from "@/lib/note-sections";
 import { restaurantHref, tabHref } from "@/lib/routes";
 import type { RatingDefinition, RatingPresetKey, RatingType } from "@/lib/types";
@@ -18,16 +18,6 @@ import type { RatingDefinition, RatingPresetKey, RatingType } from "@/lib/types"
 function text(formData: FormData, key: string) {
   const value = formData.get(key);
   return typeof value === "string" ? value.trim() : "";
-}
-
-function collectNoteUpdates(formData: FormData) {
-  const updates: Record<number, string> = {};
-  for (const [key, value] of formData.entries()) {
-    if (!key.startsWith("note:") || typeof value !== "string") continue;
-    const id = Number(key.slice("note:".length));
-    if (Number.isInteger(id)) updates[id] = value.trim();
-  }
-  return updates;
 }
 
 function parseCustomFields(json: string) {
@@ -288,7 +278,7 @@ export async function addRestaurant(formData: FormData) {
     lat,
     lon,
     rawJson,
-    notes: buildNotes(null, collectNoteUpdates(formData)),
+    notes: buildNotes(null, submittedNotes(formData)),
     googleMapsUrl,
     createdBy: user.id,
     listId,
@@ -504,7 +494,7 @@ function applyNoteUpdates(db: Db, restaurantId: number, formData: FormData) {
     | undefined;
   if (!existing) throw new Error("Restaurant not found.");
 
-  const notes = buildNotes(existing.notes, collectNoteUpdates(formData));
+  const notes = buildNotes(existing.notes, submittedNotes(formData));
   db.prepare(
     `UPDATE restaurants
      SET notes = ?, updated_at = CURRENT_TIMESTAMP
@@ -526,34 +516,25 @@ function loadRatingDefinitions(db: Db) {
   );
 }
 
-/** Ratings in this save that apply to the restaurant, as [definition, field key] pairs. */
-function submittedRatingFields(db: Db, restaurantId: number, formData: FormData, definitions: Map<number, RatingDefinition>) {
-  const fields: Array<{ definition: RatingDefinition; key: string }> = [];
-  const ratingKeys = new Set([...formData.keys()].filter((key) => key.startsWith("rating:")));
-  for (const key of ratingKeys) {
-    const definition = definitions.get(Number(key.split(":")[1]));
-    if (!definition) continue;
+/** The ratings in this save that apply to the restaurant. */
+function submittedRatings(db: Db, restaurantId: number, formData: FormData) {
+  const definitions = loadRatingDefinitions(db);
+  return submittedRatingIds(formData).flatMap((id) => {
+    const definition = definitions.get(id);
+    if (!definition) return [];
     if (definition.scope === "list" && definition.listId !== null) {
       const membership = db
         .prepare("SELECT 1 FROM list_restaurants WHERE restaurant_id = ? AND list_id = ?")
         .get(restaurantId, definition.listId);
-      if (!membership) continue;
+      if (!membership) return [];
     }
-    fields.push({ definition, key });
-  }
-  return fields;
+    return [definition];
+  });
 }
 
 function applyRatingUpdates(db: Db, restaurantId: number, formData: FormData) {
-  const definitions = loadRatingDefinitions(db);
-  for (const { definition, key } of submittedRatingFields(db, restaurantId, formData, definitions)) {
-    // A `multi` field posts one entry per ticked checkbox; every other type
-    // posts a single entry (an empty one when the input is cleared).
-    const submitted = formData.getAll(key).filter((entry): entry is string => typeof entry === "string");
-    const raw = definition.type === "multi"
-      ? serializeRatingValues(submitted.filter(Boolean))
-      : submitted[submitted.length - 1] ?? "";
-    const value = validateRatingValue(definition, raw);
+  for (const definition of submittedRatings(db, restaurantId, formData)) {
+    const value = submittedRatingValue(definition, formData);
     if (!value) {
       db.prepare("DELETE FROM rating_values WHERE restaurant_id = ? AND definition_id = ?").run(restaurantId, definition.id);
     } else {
@@ -565,48 +546,26 @@ function applyRatingUpdates(db: Db, restaurantId: number, formData: FormData) {
   }
 }
 
-/**
- * Fields in this save whose stored value differs from the value the editor
- * started from (`base:<key>`) and from what they are submitting, meaning someone
- * else changed them in between. Fields posted without a base are not checked.
- */
+/** Fields in this save that someone else changed after the editor started. */
 function findEditConflicts(db: Db, restaurantId: number, formData: FormData): EditConflict[] {
   const conflicts: EditConflict[] = [];
-  const formValue = (key: string) => {
-    const value = formData.get(key);
-    return typeof value === "string" ? value : "";
-  };
-
   const existing = db.prepare("SELECT notes FROM restaurants WHERE id = ?").get(restaurantId) as
     | { notes: string | null }
     | undefined;
   const storedNotes = parseNotes(existing?.notes ?? null);
-  for (const key of new Set([...formData.keys()].filter((candidate) => candidate.startsWith("note:")))) {
-    const baseKey = BASE_PREFIX + key;
-    if (!formData.has(baseKey)) continue;
-    const sectionId = Number(key.slice("note:".length));
+  for (const sectionId of Object.keys(submittedNotes(formData)).map(Number)) {
     const current = (storedNotes[sectionId] ?? "").trim();
-    if (!sameNoteValue(current, formValue(baseKey)) && !sameNoteValue(current, formValue(key))) {
-      const section = db.prepare("SELECT name FROM note_sections WHERE id = ?").get(sectionId) as { name: string } | undefined;
-      conflicts.push({ key, current, label: section?.name ?? "Note", display: describeConflictValue(null, current) });
-    }
+    if (!noteConflicts(formData, sectionId, current)) continue;
+    const section = db.prepare("SELECT name FROM note_sections WHERE id = ?").get(sectionId) as { name: string } | undefined;
+    conflicts.push({ key: noteField(sectionId), current, label: section?.name ?? "Note", display: describeConflictValue(null, current) });
   }
-
-  const definitions = loadRatingDefinitions(db);
-  for (const { definition, key } of submittedRatingFields(db, restaurantId, formData, definitions)) {
-    const baseKey = BASE_PREFIX + key;
-    if (!formData.has(baseKey)) continue;
+  for (const definition of submittedRatings(db, restaurantId, formData)) {
     const stored = db
       .prepare("SELECT value FROM rating_values WHERE restaurant_id = ? AND definition_id = ?")
       .get(restaurantId, definition.id) as { value: string } | undefined;
     const current = stored?.value ?? "";
-    const submitted = normalizeSubmittedRating(
-      definition,
-      formData.getAll(key).filter((entry): entry is string => typeof entry === "string"),
-    );
-    if (!sameRatingValue(definition, current, formValue(baseKey)) && !sameRatingValue(definition, current, submitted)) {
-      conflicts.push({ key, current, label: ratingTitle(definition), display: describeConflictValue(definition, current) });
-    }
+    if (!ratingConflicts(formData, definition, current)) continue;
+    conflicts.push({ key: ratingField(definition.id), current, label: ratingTitle(definition), display: describeConflictValue(definition, current) });
   }
   return conflicts;
 }

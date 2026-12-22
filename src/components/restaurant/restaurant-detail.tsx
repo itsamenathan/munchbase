@@ -12,7 +12,7 @@ import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition, repeatedIcon } 
 import { useAppMutation } from "@/hooks/use-app-mutation";
 import { useEditSession } from "@/hooks/use-edit-session";
 import { useToast } from "@/hooks/use-toast";
-import { hasEntryChanges, pruneUnchangedFields, resolveEditConflict, ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
+import { baseField, editableRatings, hasEntryChanges, noteField, pruneUnchangedFields, ratingField, resolveEditConflict, ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
 import { interceptPopstate } from "@/lib/popstate-interceptor";
 import type { AppState, NoteSectionDefinition, RatingValue, Restaurant } from "@/lib/types";
 
@@ -102,8 +102,7 @@ export function RestaurantDetail({
   const [ratingsKey, setRatingsKey] = useState(0);
   const [openingEdit, setOpeningEdit] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  // Global ratings (go back, price, stars) are kept apart from the list-level ones.
-  const editableRatingDefinitions = [...globalRatingDefinitions, ...allRatingDefinitions];
+  const editableRatingDefinitions = editableRatings({ globalRatingDefinitions, allRatingDefinitions });
   const [pendingMembershipIds, setPendingMembershipIds] = useState(() => new Set<number>());
   const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -364,10 +363,10 @@ export function RestaurantDetail({
             <input type="hidden" name="__action" value="updateEntryAndRatings" />
             <input type="hidden" name="restaurantId" value={entry.id} />
             {noteSections.filter((s) => s.active).map((s) => (
-              <input key={`base-note-${s.id}`} type="hidden" name={`base:note:${s.id}`} value={editBase.notes[s.id] ?? ""} readOnly />
+              <input key={`base-note-${s.id}`} type="hidden" name={baseField(noteField(s.id))} value={editBase.notes[s.id] ?? ""} readOnly />
             ))}
             {[...new Map(ratingGroups.flatMap((g) => g.definitions).filter((d) => d.active).map((d) => [d.id, d])).values()].map((d) => (
-              <input key={`base-rating-${d.id}`} type="hidden" name={`base:rating:${d.id}`} value={editBase.ratings[d.id] ?? ""} readOnly />
+              <input key={`base-rating-${d.id}`} type="hidden" name={baseField(ratingField(d.id))} value={editBase.ratings[d.id] ?? ""} readOnly />
             ))}
             {problem && !conflictFields.length ? (
               <div className="conflict-banner" role="alert" ref={problemRef}>
@@ -397,7 +396,7 @@ export function RestaurantDetail({
                   <NotesEditField
                     key={s.id}
                     title={s.name}
-                    name={`note:${s.id}`}
+                    name={noteField(s.id)}
                     value={noteValues[s.id] ?? ""}
                     onChange={(v) => setNoteValues((prev) => ({ ...prev, [s.id]: v }))}
                     placeholder={NOTE_PRESET_PLACEHOLDERS[s.presetKey ?? ""] ?? "Add a note"}

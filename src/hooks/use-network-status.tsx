@@ -5,52 +5,42 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import {
-  createOfflineMutationId,
-  enqueueMutationWithState,
-  getOfflineMetadata,
-  getQueuedActions,
-  markOfflineDataSynced,
-  resolveQueuedConflict,
-  restaurantIdFromQueuedAction,
-  type SerializedFormData,
-} from "@/lib/offline-db";
-import type { EditConflict } from "@/lib/entry-edit";
-import { replayQueue } from "@/lib/offline-replay";
+import type { AppMutationResult } from "@/hooks/use-app-mutation";
 import { CSRF_FIELD } from "@/lib/csrf-constants";
 import { readCsrfToken } from "@/lib/csrf-client";
+import type { MutationOptions } from "@/lib/mutation-client";
+import { getOfflineMetadata, markOfflineDataSynced, restaurantIdFromQueuedAction } from "@/lib/offline-db";
+import type { Blocker } from "@/lib/offline-replay";
+import { PendingChanges } from "@/lib/pending-changes";
 import type { AppState } from "@/lib/types";
-
-/** A queued edit the server refused because someone else changed the same fields first. */
-export type SyncConflict = { actionId: number; message: string; fields: EditConflict[] };
 
 type NetworkState = {
   online: boolean;
+  /** What to show: the server's state plus changes still waiting on this device. */
+  state: AppState;
+  submit: (formData: FormData, options?: MutationOptions) => Promise<AppMutationResult>;
   queuedCount: number;
   pendingRestaurantIds: number[];
   blockedMessage: string | null;
   syncedMessage: string | null;
-  syncError: string | null;
-  syncConflict: SyncConflict | null;
-  /** "keep" sends the queued edit over theirs; "discard" accepts only conflicting fields. */
-  resolveSyncConflict: (choice: "keep" | "discard") => Promise<void>;
+  /** Why the last sync stopped, or null. */
+  syncBlocker: Blocker | null;
+  /** Name of the Restaurant whose change stopped the sync, when it is known. */
+  blockedRestaurantName: string | null;
+  /** "keep" sends the stopped change again; "discard" drops the fields or the change the server refused. */
+  resolveSyncBlocker: (choice: "keep" | "discard") => Promise<void>;
   syncing: boolean;
   lastSyncedAt: number | null;
-  queueMutation: (
-    action: string,
-    payload: SerializedFormData,
-    state: AppState,
-    mutationId: string,
-  ) => Promise<void>;
-  createMutationId: () => string;
+  /** The connection came back and waiting changes were sent, so the page can reload once nothing is being edited. */
+  reloadDue: boolean;
   reportBlocked: (message: string) => void;
-  markOriginUnavailable: () => void;
 };
 
 const NetworkContext = createContext<NetworkState | null>(null);
@@ -61,16 +51,20 @@ function onlineSnapshot() {
 
 export function NetworkProvider({
   children,
-  userId,
+  state: serverState,
   initiallyOffline = false,
   checkOrigin = true,
 }: {
   children: ReactNode;
-  userId: number;
+  /** The latest copy from the server, or the one saved on this device. Remount for a different user. */
+  state: AppState;
   initiallyOffline?: boolean;
   checkOrigin?: boolean;
 }) {
   const router = useRouter();
+  const userId = serverState.user.id;
+  const [changes] = useState(() => new PendingChanges(serverState));
+  const { state, queue, syncing, blocker: syncBlocker } = useSyncExternalStore(changes.subscribe, changes.getSnapshot, changes.getSnapshot);
   const browserOnline = useSyncExternalStore(
     (onStoreChange) => {
       window.addEventListener("online", onStoreChange);
@@ -85,41 +79,22 @@ export function NetworkProvider({
   );
   const [originAvailable, setOriginAvailable] = useState(!initiallyOffline);
   const online = browserOnline && originAvailable;
-  const [queuedCount, setQueuedCount] = useState(0);
-  const [pendingRestaurantIds, setPendingRestaurantIds] = useState<number[]>([]);
   const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
   const [syncedMessage, setSyncedMessage] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
-  // Bumped to run the sync again after a conflict has been resolved.
+  // Bumped to run the sync again: a stopped change was resolved, or a new one joined the queue.
   const [drainTick, setDrainTick] = useState(0);
-  const [syncing, setSyncing] = useState(false);
+  const [reloadDue, setReloadDue] = useState(false);
+  const reconnected = useRef(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
-  const draining = useRef(false);
   const blockedTimer = useRef<number | null>(null);
 
-  const refreshQueueState = useCallback(async () => {
-    const [actions, metadata] = await Promise.all([
-      getQueuedActions(userId),
-      getOfflineMetadata(),
-    ]);
-    setQueuedCount(actions.length);
-    const restaurantIds = new Set<number>();
-    for (const action of actions) {
-      const restaurantId = restaurantIdFromQueuedAction(action);
-      if (restaurantId !== null) restaurantIds.add(restaurantId);
-    }
-    setPendingRestaurantIds([...restaurantIds]);
-    if (metadata?.userId === userId) setLastSyncedAt(metadata.lastSyncedAt);
-  }, [userId]);
+  useEffect(() => changes.setServerState(serverState), [changes, serverState]);
 
   const reportBlocked = useCallback((message: string) => {
     setBlockedMessage(message);
     if (blockedTimer.current !== null) window.clearTimeout(blockedTimer.current);
     blockedTimer.current = window.setTimeout(() => setBlockedMessage(null), 5000);
   }, []);
-
-  const markOriginUnavailable = useCallback(() => setOriginAvailable(false), []);
 
   useEffect(() => {
     if (!checkOrigin || !browserOnline || originAvailable) return;
@@ -145,23 +120,31 @@ export function NetworkProvider({
   }, []);
 
   useEffect(() => {
-    // IndexedDB is external state; seed the queue badge after the client mounts.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refreshQueueState().catch((error) => {
-      console.warn("Munchbase offline queue unavailable", error);
-    });
-  }, [refreshQueueState]);
+    const warn = (error: unknown) => console.warn("Munchbase offline queue unavailable", error);
+    void changes.load().catch(warn);
+    void getOfflineMetadata()
+      .then((metadata) => { if (metadata?.userId === userId) setLastSyncedAt(metadata.lastSyncedAt); })
+      .catch(warn);
+  }, [changes, userId]);
 
-  const queueMutation = useCallback(async (
-    action: string,
-    payload: SerializedFormData,
-    state: AppState,
-    mutationId: string,
-  ) => {
-    await enqueueMutationWithState(userId, action, payload, state, mutationId);
-    await refreshQueueState();
-    setSyncError(null);
-  }, [refreshQueueState, userId]);
+  useEffect(() => {
+    const onReconnect = () => { reconnected.current = true; };
+    window.addEventListener("online", onReconnect);
+    return () => window.removeEventListener("online", onReconnect);
+  }, []);
+
+  const submit = useCallback(async (formData: FormData, options?: MutationOptions) => {
+    const result = await changes.submit(formData, {
+      ...options,
+      online,
+      currentHref: `${window.location.pathname}${window.location.search}`,
+      onUnreachable: () => setOriginAvailable(false),
+    });
+    if (!result.ok && result.code === "offline") reportBlocked(result.message);
+    // Queued behind an older change to the same Restaurant, so send both now.
+    if (result.ok && result.queued && online) setDrainTick((tick) => tick + 1);
+    return result;
+  }, [changes, online, reportBlocked]);
 
   // Logout remains a normal server request, but it still needs a fresh CSRF
   // token. Keep cached data when a session merely expires; explicit logout is
@@ -192,64 +175,53 @@ export function NetworkProvider({
   }, [online, reportBlocked]);
 
   useEffect(() => {
-    if (!online || draining.current) return;
-    draining.current = true;
-    setSyncing(true);
-    setSyncError(null);
-    setSyncConflict(null);
-
-    void (async () => {
-      try {
-        const { succeeded, blocker } = await replayQueue(userId);
-        if (blocker?.kind === "conflict") {
-          setSyncConflict(blocker);
-        } else if (blocker) {
-          setSyncError(blocker.message);
-          if (blocker.kind === "network") setOriginAvailable(false);
-        }
-        if (succeeded) {
-          await markOfflineDataSynced(userId);
-          setLastSyncedAt(Date.now());
-          setSyncedMessage(`Synced ${succeeded} change${succeeded === 1 ? "" : "s"}.`);
-          window.setTimeout(() => setSyncedMessage(null), 4000);
-          router.refresh();
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Sync failed.";
-        setSyncError(message);
-      } finally {
-        draining.current = false;
-        setSyncing(false);
-        await refreshQueueState().catch(() => undefined);
+    if (!online) return;
+    void changes.sync().then(async (succeeded) => {
+      const unreachable = changes.getSnapshot().blocker?.kind === "network";
+      if (unreachable) setOriginAvailable(false);
+      if (succeeded) {
+        await markOfflineDataSynced(userId).catch(() => undefined);
+        setLastSyncedAt(Date.now());
+        setSyncedMessage(`Synced ${succeeded} change${succeeded === 1 ? "" : "s"}.`);
+        window.setTimeout(() => setSyncedMessage(null), 4000);
+        router.refresh();
       }
-    })();
-  }, [drainTick, online, refreshQueueState, router, userId]);
+      if (reconnected.current && !unreachable) {
+        reconnected.current = false;
+        setReloadDue(true);
+      }
+    });
+  }, [changes, drainTick, online, router, userId]);
 
-  const resolveSyncConflict = useCallback(async (choice: "keep" | "discard") => {
-    if (!syncConflict) return;
-    await resolveQueuedConflict(syncConflict.actionId, syncConflict.fields, choice);
-    setSyncConflict(null);
-    await refreshQueueState().catch(() => undefined);
+  const resolveSyncBlocker = useCallback(async (choice: "keep" | "discard") => {
+    await changes.resolveBlocker(choice);
     if (choice === "discard") router.refresh();
     setDrainTick((tick) => tick + 1);
-  }, [refreshQueueState, router, syncConflict]);
+  }, [changes, router]);
+
+  const pendingRestaurantIds = useMemo(
+    () => [...new Set(queue.map(restaurantIdFromQueuedAction).filter((id) => id !== null))],
+    [queue],
+  );
+  const blockedAction = syncBlocker && "actionId" in syncBlocker ? queue.find((action) => action.id === syncBlocker.actionId) : undefined;
+  const blockedRestaurantId = blockedAction ? restaurantIdFromQueuedAction(blockedAction) : null;
 
   return (
     <NetworkContext.Provider value={{
       online,
-      queuedCount,
+      state,
+      submit,
+      queuedCount: queue.length,
       pendingRestaurantIds,
       blockedMessage,
       syncedMessage,
-      syncError,
-      syncConflict,
-      resolveSyncConflict,
+      syncBlocker,
+      blockedRestaurantName: state.allRestaurants.find((restaurant) => restaurant.id === blockedRestaurantId)?.name ?? null,
+      resolveSyncBlocker,
       syncing,
       lastSyncedAt,
-      queueMutation,
-      createMutationId: createOfflineMutationId,
+      reloadDue,
       reportBlocked,
-      markOriginUnavailable,
     }}>
       {children}
     </NetworkContext.Provider>

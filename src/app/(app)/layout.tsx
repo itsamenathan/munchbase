@@ -56,8 +56,8 @@ export default async function AuthenticatedAppLayout({ children }: { children: R
   }
 
   return (
-    <NetworkProvider userId={user.id}>
-      <AppShell state={getAppState(user, null)}>{children}</AppShell>
+    <NetworkProvider key={user.id} state={getAppState(user, null)}>
+      <AppShell>{children}</AppShell>
     </NetworkProvider>
   );
 }

@@ -71,6 +71,8 @@ export function OfflineBootstrap() {
     if (loadState.status !== "ready" || loadState.manualOffline) return;
     let cancelled = false;
     const reconnect = async () => {
+      // Leaving loads a new page, which would drop an open draft. Save or cancel first.
+      if (new URLSearchParams(window.location.search).has("edit")) return;
       if (!await originIsAvailable() || cancelled) return;
       openCanonicalApp();
     };
@@ -87,11 +89,11 @@ export function OfflineBootstrap() {
   if (loadState.status === "ready") {
     return (
       <NetworkProvider
-        userId={loadState.state.user.id}
+        state={loadState.state}
         initiallyOffline
         checkOrigin={false}
       >
-        <AppShell state={loadState.state} offlineShell />
+        <AppShell offlineShell />
       </NetworkProvider>
     );
   }
