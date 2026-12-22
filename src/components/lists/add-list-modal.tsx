@@ -1,30 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Plus, Search, X } from "lucide-react";
-import { CustomFieldControls } from "@/components/lists/list-settings";
-import type { AppState, RatingDefinition } from "@/lib/types";
+import { CustomFieldControls, emptyCustomFieldDraft, type CustomFieldDraft } from "@/components/lists/list-settings";
+import type { AppState } from "@/lib/types";
 import type { AddListStep } from "@/lib/routes";
-
-type CustomFieldDraft = {
-  id: string;
-  name: string;
-  type: RatingDefinition["type"];
-  icon: string;
-  options: string;
-  min: string;
-  max: string;
-};
-
-function emptyCustomFieldDraft(): CustomFieldDraft {
-  return {
-    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    name: "",
-    type: "choice",
-    icon: "tag",
-    options: "",
-    min: "1",
-    max: "5",
-  };
-}
 
 export function AddListModal({
   state,

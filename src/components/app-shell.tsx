@@ -22,7 +22,7 @@ import { InstallPrompt } from "@/components/shared/install-prompt";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useHaptics } from "@/hooks/use-haptics";
 import { AppMutationProvider, type AppMutationResult } from "@/hooks/use-app-mutation";
-import { EditSessionProvider, type EditConflictState, type FreshEditStart } from "@/hooks/use-edit-session";
+import { EditSessionProvider, useEditSessionState, useGuardedNavigation } from "@/hooks/use-edit-session";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOverlayRoute } from "@/hooks/use-overlay-route";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -42,7 +42,7 @@ import {
   supportsOfflineMutation,
   UnsupportedOfflineMutationError,
 } from "@/lib/offline-mutations";
-import { submitMutationData } from "@/lib/mutation-client";
+import { submitMutationData, type MutationOptions } from "@/lib/mutation-client";
 import {
   addHref,
   addListHistoryDepth,
@@ -95,9 +95,6 @@ export default function AppShell({
   const theme = useTheme();
   const restaurantOpenedInAppRef = useRef(false);
   const addListOpenedInAppRef = useRef(false);
-  const editHasPreviewRef = useRef(false);
-  const editOpenedFromPreviewRef = useRef(false);
-  const pendingEditRefreshRef = useRef(false);
   const canWrite = true;
 
   useEffect(() => {
@@ -137,17 +134,6 @@ export default function AppShell({
 
   const { locationCoords, panelProps: placeSearchProps } = usePlaceSearch({ nearbyEnabled: addOpen });
 
-  const { rememberRoot: rememberRootScroll, prepareNavigation: prepareRootNavigation } =
-    useScrollRestoration({
-      activeTab,
-      activeListId,
-      selectedRestaurantId: selectedEntryId,
-      onLeaveRestaurant: () => {
-        restaurantOpenedInAppRef.current = false;
-        editHasPreviewRef.current = false;
-      },
-    });
-
   useEffect(() => {
     if (!addListOpen) addListOpenedInAppRef.current = false;
   }, [addListOpen]);
@@ -156,7 +142,7 @@ export default function AppShell({
     void cacheAppStateSnapshot(state).catch(reportCacheFailure);
   }, [state]);
 
-  const navigate = useMemo(() => {
+  const directNavigation = useMemo(() => {
     const local = (href: string, replace: boolean) => {
       const method = replace ? "replaceState" : "pushState";
       window.history[method](window.history.state, "", href);
@@ -169,6 +155,29 @@ export default function AppShell({
       refresh: () => { if (online) router.refresh(); },
     };
   }, [online, router]);
+  const { navigate, askBeforeLeaving, guard: editGuard } = useGuardedNavigation(directNavigation);
+
+  const selectedEntryHref = (edit: boolean) => selectedEntryId === null
+    ? null
+    : restaurantHref(selectedEntryId, activeList?.id ?? null, { origin: selectedEntryOrigin, edit });
+  const editSession = useEditSessionState({
+    editing: initialEntryEdit,
+    previewHref: selectedEntryHref(false),
+    editHref: selectedEntryHref(true),
+    navigate,
+    guard: editGuard,
+  });
+
+  const { rememberRoot: rememberRootScroll, prepareNavigation: prepareRootNavigation } =
+    useScrollRestoration({
+      activeTab,
+      activeListId,
+      selectedRestaurantId: selectedEntryId,
+      onLeaveRestaurant: () => {
+        restaurantOpenedInAppRef.current = false;
+        editSession.forgetPreview();
+      },
+    });
 
   const activeState = useMemo(() => {
     const activeListRestaurants = activeListId
@@ -234,28 +243,6 @@ export default function AppShell({
 
   const selectedEntry =
     activeState.allRestaurants.find((r) => r.id === selectedEntryId) ?? null;
-
-  useEffect(() => {
-    if (!selectedEntryId || !initialEntryEdit) return;
-    if (editOpenedFromPreviewRef.current) {
-      editOpenedFromPreviewRef.current = false;
-      editHasPreviewRef.current = true;
-      return;
-    }
-    const previewHref = restaurantHref(selectedEntryId, activeState.activeListId, { origin: selectedEntryOrigin });
-    const editHref = restaurantHref(selectedEntryId, activeState.activeListId, { origin: selectedEntryOrigin, edit: true });
-    const currentState = window.history.state;
-    window.history.replaceState(currentState, "", previewHref);
-    window.history.pushState(currentState, "", editHref);
-    editHasPreviewRef.current = true;
-  }, [activeState.activeListId, initialEntryEdit, selectedEntryId, selectedEntryOrigin]);
-
-  useEffect(() => {
-    if (!initialEntryEdit && pendingEditRefreshRef.current) {
-      pendingEditRefreshRef.current = false;
-      navigate.refresh();
-    }
-  }, [initialEntryEdit, navigate]);
 
   const activeListName = activeState.activeList?.name ?? "All restaurants";
   const mutationMessage = searchParams.get("message");
@@ -347,19 +334,8 @@ export default function AppShell({
       navigate.back();
       return;
     }
-    if (restaurantOpenedInAppRef.current || editHasPreviewRef.current) navigate.back();
+    if (restaurantOpenedInAppRef.current || editSession.hasPreview()) navigate.back();
     else navigate.replace(restaurantOriginHref(selectedEntryOrigin, activeState.activeListId));
-  };
-
-  const setRestaurantEdit = (edit: boolean) => {
-    if (!selectedEntryId) return;
-    if (edit) {
-      editOpenedFromPreviewRef.current = true;
-      editHasPreviewRef.current = true;
-      navigate.push(restaurantHref(selectedEntryId, activeState.activeListId, { origin: selectedEntryOrigin, edit: true }));
-    } else {
-      navigate.back();
-    }
   };
 
   // While editing, back returns to the Restaurant preview rather than the origin tab.
@@ -393,11 +369,8 @@ export default function AppShell({
   }, [activePhotoId, adminOpen, closeAdmin, closePhoto]);
 
   const addListOpenedInApp = useCallback(() => addListOpenedInAppRef.current, []);
-  const markPendingEditRefresh = useCallback(() => {
-    pendingEditRefreshRef.current = true;
-  }, []);
 
-  const submitAppMutation = useCallback(async (formData: FormData): Promise<AppMutationResult> => {
+  const submitAppMutation = useCallback(async (formData: FormData, options?: MutationOptions): Promise<AppMutationResult> => {
     const action = String(formData.get("__action") ?? "");
     const redirectTo = `${window.location.pathname}${window.location.search}`;
     const requestMutationId = createMutationId();
@@ -431,7 +404,7 @@ export default function AppShell({
     }
 
     try {
-      const result = await submitMutationData(formData);
+      const result = await submitMutationData(formData, options);
       if (result.ok && supportsOfflineMutation(action)) {
         try {
           const nextState = applyOfflineMutation(stateRef.current, action, payload, requestMutationId);
@@ -464,54 +437,57 @@ export default function AppShell({
     () => [...activeState.globalRatingDefinitions, ...activeState.allRatingDefinitions],
     [activeState.globalRatingDefinitions, activeState.allRatingDefinitions],
   );
-  const [editConflict, setEditConflict] = useState<EditConflictState | null>(null);
-  const [freshEditStart, setFreshEditStart] = useState<FreshEditStart | null>(null);
-  const editSessionValue = useMemo(
-    () => ({ conflict: editConflict, setConflict: setEditConflict, freshStart: freshEditStart, setFreshStart: setFreshEditStart }),
-    [editConflict, freshEditStart],
-  );
-  // The submit handler clears the conflict once an edit is saved; that also ends the edit session.
-  const handleEditConflict = useCallback((conflict: EditConflictState | null) => {
-    setEditConflict(conflict);
-    if (conflict === null) setFreshEditStart(null);
-  }, []);
+  const handleMutationFailure = useCallback((result: { message: string; redirectTo: string }) => {
+    // Navigating asks the server again, which would drop a draft, and leave for sign-in once signed out.
+    if (initialEntryEdit) reportBlocked(result.message);
+    else navigate.replace(result.redirectTo);
+  }, [initialEntryEdit, navigate, reportBlocked]);
 
   const handleMutationSubmit = useMutationSubmit({
     activeListId: activeState.activeListId,
     restaurantOrigin: selectedEntryOrigin,
     addListStep: activeAddListStep,
     addListOpenedInApp,
-    markPendingEditRefresh,
     submitMutation: submitAppMutation,
     ratingDefinitions: ratingDefinitionsForEdit,
-    onEditConflict: handleEditConflict,
+    onEditSaved: editSession.finish,
+    onEditRejected: editSession.value.setProblem,
+    onRestaurantDeleted: editGuard.endEdit,
+    onFailure: handleMutationFailure,
     navigate,
   });
 
-  const handleOfflineLinkClick = useCallback((event: MouseEvent<HTMLElement>) => {
-    if (online || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const handleLinkClick = useCallback((event: MouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     const anchor = target.closest("a");
     if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
     const url = new URL(anchor.href, window.location.href);
     if (url.origin !== window.location.origin) return;
+    // Clicking again after "Discard" keeps whatever else the link does.
+    if (askBeforeLeaving(url.href, () => anchor.click())) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (online) return;
     event.preventDefault();
     if (url.pathname === "/add" || url.pathname.includes("/settings")) {
       reportBlocked("That screen needs a connection.");
       return;
     }
     navigate.push(`${url.pathname}${url.search}${url.hash}`);
-  }, [navigate, online, reportBlocked]);
+  }, [askBeforeLeaving, navigate, online, reportBlocked]);
 
   return (
     <AppMutationProvider submit={submitAppMutation}>
-    <EditSessionProvider value={editSessionValue}>
+    <EditSessionProvider value={editSession.value}>
     <PhotoUploadProvider key={activeState.user.id} restaurantId={selectedEntry?.id ?? null}>
     <ToastProvider>
     <main
       className={`app${selectedEntry && initialEntryEdit ? " is-editing" : ""}${settingsOpen || selectedEntry ? " has-detail" : ""}`}
-      onSubmit={handleMutationSubmit} onClickCapture={handleOfflineLinkClick}>
+      onSubmit={handleMutationSubmit} onClickCapture={handleLinkClick}>
       <NetworkStatus />
       <aside className="sidebar">
         <SidebarContent
@@ -557,7 +533,7 @@ export default function AppShell({
               online={online}
               pending={pendingRestaurantIds.includes(selectedEntry.id)}
               editing={initialEntryEdit}
-              onEditChange={setRestaurantEdit}
+              onEditChange={editSession.setEditing}
               activePhotoId={activePhotoId}
               onOpenPhoto={openPhoto}
               onSelectPhoto={selectPhoto}
@@ -599,7 +575,7 @@ export default function AppShell({
                     online={online}
                     pending={pendingRestaurantIds.includes(selectedEntry.id)}
                     editing={initialEntryEdit}
-                    onEditChange={setRestaurantEdit}
+                    onEditChange={editSession.setEditing}
                     activePhotoId={activePhotoId}
                     onOpenPhoto={openPhoto}
                     onSelectPhoto={selectPhoto}
@@ -640,7 +616,7 @@ export default function AppShell({
                     online={online}
                     pending={pendingRestaurantIds.includes(selectedEntry.id)}
                     editing={initialEntryEdit}
-                    onEditChange={setRestaurantEdit}
+                    onEditChange={editSession.setEditing}
                     activePhotoId={activePhotoId}
                     onOpenPhoto={openPhoto}
                     onSelectPhoto={selectPhoto}

@@ -1,6 +1,5 @@
 import { ratingTitle } from "@/lib/rating-text";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { CopyCheck, GripVertical, ListChecks, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Star, StickyNote, Tag, ToggleRight, Trash2 } from "lucide-react";
 import {
   DndContext,
@@ -23,7 +22,8 @@ import { RATING_PRESETS, hasOptions } from "@/lib/ratings";
 import { RATING_ICON_MAP, RATING_ICON_CHOICES } from "@/components/restaurant/rating-common";
 import { BottomSheet } from "@/components/shared/bottom-sheet";
 import { PanelTitle } from "@/components/shared/panel-title";
-import { appendCsrfToken } from "@/lib/csrf-client";
+import { useSaveChange } from "@/hooks/use-app-mutation";
+import { useToast } from "@/hooks/use-toast";
 import type { AppState, NoteSectionDefinition, RatingDefinition } from "@/lib/types";
 
 function useReorderSensors() {
@@ -113,28 +113,48 @@ function RowMenu({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Full-height form sheet: the body scrolls, the actions stay pinned. */
+/** Full-height form sheet: the body scrolls, the actions stay pinned. It closes once saved, and stays open with the reason when not. */
 function FieldSheet({
   open,
   title,
   onClose,
   children,
-  actions,
-  onSubmit,
+  saveLabel,
+  onSave,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
-  actions: ReactNode;
-  /** Omit to post the form to `/mutate` the usual way. */
-  onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+  saveLabel: string;
+  /** Resolves to null once saved, or to the message to show. */
+  onSave: (form: FormData) => Promise<string | null>;
 }) {
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const close = () => {
+    setError(null);
+    onClose();
+  };
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    const message = await onSave(new FormData(event.currentTarget));
+    setSaving(false);
+    if (message) setError(message);
+    else close();
+  };
   return (
-    <BottomSheet open={open} onClose={onClose} title={title} className="sheet-form-layout">
-      <form action="/mutate" method="post" className="sheet-form" onSubmit={onSubmit}>
+    <BottomSheet open={open} onClose={close} title={title} className="sheet-form-layout">
+      <form action="/mutate" method="post" className="sheet-form" onSubmit={(event) => void handleSubmit(event)}>
         <div className="sheet-form-body">{children}</div>
-        <footer className="sheet-actions">{actions}</footer>
+        {error ? <p className="form-error sheet-form-error" role="alert">{error}</p> : null}
+        <footer className="sheet-actions">
+          <button type="button" className="rename-cancel" onClick={close}>Cancel</button>
+          <button type="submit" className="rename-save" disabled={saving}>{saveLabel}</button>
+        </footer>
       </form>
     </BottomSheet>
   );
@@ -161,7 +181,7 @@ function fieldDescription(d: RatingDefinition) {
   return "Yes / no";
 }
 
-type CustomFieldDraft = {
+export type CustomFieldDraft = {
   id: string;
   name: string;
   type: RatingDefinition["type"];
@@ -190,7 +210,7 @@ function fieldTypeLabel(type: FieldType) {
   return FIELD_TYPE_OPTIONS.find((option) => option.value === type)?.title ?? type;
 }
 
-function emptyCustomFieldDraft(): CustomFieldDraft {
+export function emptyCustomFieldDraft(): CustomFieldDraft {
   return {
     id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
     name: "",
@@ -305,7 +325,7 @@ export function ListSettingsPanel({ state, onClose }: { state: AppState; onClose
 }
 
 /** Mount with `key={definition?.id}` so the draft resets per field opened. */
-function EditDefinitionSheet({ definition, onSave, onClose }: { definition: RatingDefinition | null; onSave: (values: { name: string; options: string; min: string; max: string; icon: string }) => void; onClose: () => void }) {
+function EditDefinitionSheet({ definition, onSave, onClose }: { definition: RatingDefinition | null; onSave: (draft: CustomFieldDraft) => Promise<string | null>; onClose: () => void }) {
   const [draft, setDraft] = useState(() => toDraft(definition));
 
   return (
@@ -313,13 +333,8 @@ function EditDefinitionSheet({ definition, onSave, onClose }: { definition: Rati
       open={Boolean(definition)}
       title={definition ? `Edit ${definition.name}` : "Edit field"}
       onClose={onClose}
-      onSubmit={(e) => { e.preventDefault(); onSave(draft); }}
-      actions={
-        <>
-          <button type="button" className="rename-cancel" onClick={onClose}>Cancel</button>
-          <button type="submit" className="rename-save">Save changes</button>
-        </>
-      }
+      saveLabel="Save changes"
+      onSave={() => onSave(draft)}
     >
       {definition ? (
         <>
@@ -352,7 +367,7 @@ function toDraft(definition: RatingDefinition | null): CustomFieldDraft {
 }
 
 /** Mount with `key={editingId}` so the input resets per heading opened. */
-function RenameSheet({ open, title, name, onSave, onClose }: { open: boolean; title: string; name: string; onSave: (name: string) => void; onClose: () => void }) {
+function RenameSheet({ open, title, name, onSave, onClose }: { open: boolean; title: string; name: string; onSave: (name: string) => Promise<string | null>; onClose: () => void }) {
   const [editName, setEditName] = useState(name);
 
   return (
@@ -360,13 +375,8 @@ function RenameSheet({ open, title, name, onSave, onClose }: { open: boolean; ti
       open={open}
       title={title}
       onClose={onClose}
-      onSubmit={(e) => { e.preventDefault(); onSave(editName); }}
-      actions={
-        <>
-          <button type="button" className="rename-cancel" onClick={onClose}>Cancel</button>
-          <button type="submit" className="rename-save">Save</button>
-        </>
-      }
+      saveLabel="Save"
+      onSave={() => onSave(editName)}
     >
       <input autoFocus value={editName} onChange={(e) => setEditName(e.target.value)} className="attribute-card-name-input" aria-label="Heading name" />
     </FieldSheet>
@@ -374,7 +384,8 @@ function RenameSheet({ open, title, name, onSave, onClose }: { open: boolean; ti
 }
 
 function AttributeCards({ definitions }: { definitions: RatingDefinition[] }) {
-  const router = useRouter();
+  const save = useSaveChange();
+  const { show } = useToast();
   const sensors = useReorderSensors();
   const dndId = useId();
   const [order, setOrder] = useState(() => definitions.map((d) => d.id));
@@ -399,29 +410,14 @@ function AttributeCards({ definitions }: { definitions: RatingDefinition[] }) {
     if (from === -1 || to === -1) return;
     const next = arrayMove(order, from, to);
     setOrder(next);
-    const fd = new FormData();
-    appendCsrfToken(fd);
-    fd.set("__action", "reorderRatingDefinitions");
-    fd.set("orderedIdsJson", JSON.stringify(next));
-    await fetch("/mutate", { method: "POST", body: fd, redirect: "manual" });
-    router.refresh();
+    const error = await save({ __action: "reorderRatingDefinitions", orderedIdsJson: JSON.stringify(next) });
+    if (!error) return;
+    setOrder(order);
+    show({ message: error, tone: "error" });
   };
 
-  const saveDefinition = async (id: number, values: { name: string; options: string; min: string; max: string; icon: string }) => {
-    if (!values.name.trim()) return;
-    const fd = new FormData();
-    appendCsrfToken(fd);
-    fd.set("__action", "updateRatingDefinition");
-    fd.set("definitionId", String(id));
-    fd.set("name", values.name.trim());
-    fd.set("icon", values.icon);
-    fd.set("options", values.options);
-    fd.set("min", values.min);
-    fd.set("max", values.max);
-    await fetch("/mutate", { method: "POST", body: fd, redirect: "manual" });
-    setEditingId(null);
-    router.refresh();
-  };
+  const saveDefinition = (id: number, { name, icon, options, min, max }: CustomFieldDraft) =>
+    save({ __action: "updateRatingDefinition", definitionId: String(id), name, icon, options, min, max });
 
   const closeEditor = () => setEditingId(null);
 
@@ -483,7 +479,7 @@ function AttributeCards({ definitions }: { definitions: RatingDefinition[] }) {
       <EditDefinitionSheet
         key={editingId}
         definition={editing}
-        onSave={(values) => { if (editing) void saveDefinition(editing.id, values); }}
+        onSave={async (draft) => editing ? saveDefinition(editing.id, draft) : null}
         onClose={closeEditor}
       />
     </>
@@ -491,7 +487,8 @@ function AttributeCards({ definitions }: { definitions: RatingDefinition[] }) {
 }
 
 function NoteSectionCards({ sections }: { sections: NoteSectionDefinition[] }) {
-  const router = useRouter();
+  const save = useSaveChange();
+  const { show } = useToast();
   const sensors = useReorderSensors();
   const dndId = useId();
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -509,25 +506,9 @@ function NoteSectionCards({ sections }: { sections: NoteSectionDefinition[] }) {
     if (from === -1 || to === -1) return;
     const next = arrayMove(order, from, to);
     setPendingOrder(next);
-    const fd = new FormData();
-    appendCsrfToken(fd);
-    fd.set("__action", "reorderNoteSections");
-    fd.set("orderedIdsJson", JSON.stringify(next));
-    await fetch("/mutate", { method: "POST", body: fd, redirect: "manual" });
+    const error = await save({ __action: "reorderNoteSections", orderedIdsJson: JSON.stringify(next) });
     setPendingOrder(null);
-    router.refresh();
-  };
-
-  const saveName = async (id: number, name: string) => {
-    if (!name.trim()) return;
-    const fd = new FormData();
-    appendCsrfToken(fd);
-    fd.set("__action", "updateNoteSectionName");
-    fd.set("sectionId", String(id));
-    fd.set("name", name.trim());
-    await fetch("/mutate", { method: "POST", body: fd, redirect: "manual" });
-    setEditingId(null);
-    router.refresh();
+    if (error) show({ message: error, tone: "error" });
   };
 
   const closeRename = () => setEditingId(null);
@@ -594,7 +575,7 @@ function NoteSectionCards({ sections }: { sections: NoteSectionDefinition[] }) {
         open={Boolean(editing)}
         title={editing ? `Rename ${editing.name}` : "Rename heading"}
         name={editing?.name ?? ""}
-        onSave={(name) => { if (editing) void saveName(editing.id, name); }}
+        onSave={async (name) => editing ? save({ __action: "updateNoteSectionName", sectionId: String(editing.id), name }) : null}
         onClose={closeRename}
       />
     </>
@@ -602,6 +583,7 @@ function NoteSectionCards({ sections }: { sections: NoteSectionDefinition[] }) {
 }
 
 function AddNoteSectionForm() {
+  const save = useSaveChange();
   const [open, setOpen] = useState(false);
   return (
     <div className="manual-add">
@@ -610,14 +592,8 @@ function AddNoteSectionForm() {
         open={open}
         title="New note heading"
         onClose={() => setOpen(false)}
-        // Not prevented — the delegated /mutate handler still posts the form.
-        onSubmit={() => setOpen(false)}
-        actions={
-          <>
-            <button type="button" className="rename-cancel" onClick={() => setOpen(false)}>Cancel</button>
-            <button type="submit" className="rename-save">Add heading</button>
-          </>
-        }
+        saveLabel="Add heading"
+        onSave={save}
       >
         <input type="hidden" name="__action" value="createNoteSection" />
         <label className="field-extra-block">
@@ -630,6 +606,7 @@ function AddNoteSectionForm() {
 }
 
 function AddCustomFieldForm({ scope, listId }: { scope: "global" | "list"; listId?: number }) {
+  const save = useSaveChange();
   const [field, setField] = useState<CustomFieldDraft>(emptyCustomFieldDraft());
   const [open, setOpen] = useState(false);
 
@@ -645,15 +622,8 @@ function AddCustomFieldForm({ scope, listId }: { scope: "global" | "list"; listI
         open={open}
         title="New custom field"
         onClose={close}
-        // Not prevented — the delegated /mutate handler still posts the form.
-        // It reads the FormData before React flushes this state update.
-        onSubmit={close}
-        actions={
-          <>
-            <button type="button" className="rename-cancel" onClick={close}>Cancel</button>
-            <button type="submit" className="rename-save">Add field</button>
-          </>
-        }
+        saveLabel="Add field"
+        onSave={save}
       >
         <input type="hidden" name="__action" value="createRatingDefinition" />
         <input type="hidden" name="scope" value={scope} />

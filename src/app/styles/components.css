@@ -265,6 +265,10 @@ code {
   white-space: nowrap;
 }
 
+.toast.error span {
+  white-space: normal;
+}
+
 .toast.has-action {
   display: flex;
   align-items: center;

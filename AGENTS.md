@@ -91,6 +91,16 @@ Two people can edit the same Restaurant, so saving the edit form (`updateEntryAn
 - Pressing Edit fetches `/api/restaurants/[id]/edit-state` so editing starts from what is stored now. The Restaurant detail remounts when edit mode opens, so those values travel through `EditSessionProvider` (`use-edit-session.tsx`). The app also refreshes server data when it returns to the foreground (`use-refresh-on-return.ts`), unless changes are waiting to sync.
 - Global ratings live in `globalRatingDefinitions`, not `allRatingDefinitions` (list-level only); anything comparing rating values needs both.
 
+### Leaving an edit
+`use-edit-session.tsx` owns an open edit: its history entries, starting values, a refused save, and the question before a draft is lost.
+
+- AppShell's `navigate` and link clicks go through `useGuardedNavigation`, so a tab, List, panel or another Restaurant all ask "Discard your changes?" first. Navigate with `navigate`, not `router`, or the draft is dropped without asking.
+- Back is caught by `interceptPopstate` (`src/lib/popstate-interceptor.ts`), installed from `src/instrumentation-client.ts`. A `popstate` listener added by a component runs after Next's router has already changed the page, even with `capture`.
+- A save the server refuses keeps the form on screen with the reason. Never navigate on that path: it asks the server again and drops the draft.
+
+### Saving from code
+Changes sent from code rather than a plain form use `useSaveChange()` (`use-app-mutation.tsx`). It resolves to null once saved, or to the message to show. Don't call `fetch("/mutate")` directly: a refused save would look like it worked.
+
 ### Toasts and Undo
 `ToastProvider` (`src/hooks/use-toast.tsx`, mounted in AppShell) shows one toast at a time. A toast with an action holds a change back: `onExpire` runs when it times out, is replaced by another toast, or the page is hidden; pressing the action runs `onAction` and skips `onExpire`. Photo delete uses this (the photo hides at once and is deleted when the toast lapses, with a `keepalive` request). Check in creates the visit right away, and Undo deletes it using the `checkInId` that `createCheckIn` returns.
 

@@ -86,13 +86,12 @@ export async function POST(request: NextRequest) {
 
   const user = await currentUser();
   const ip = clientIp(request);
-  // Strip edit mode flag from redirect so saving exits edit mode.
-  const fallback = fallbackPath(request, actionName === "updateEntryAndRatings" ? ["edit"] : []);
   const start = Date.now();
   try {
     const result = await mutation(formData, { ip });
     logger.info("Mutation ok", { action: actionName, userId: user?.id, ip, ms: Date.now() - start });
-    const redirectToPath = result?.redirectTo ?? fallback;
+    // Strip edit mode flag from redirect so saving exits edit mode. A failed save stays in it.
+    const redirectToPath = result?.redirectTo ?? fallbackPath(request, actionName === "updateEntryAndRatings" ? ["edit"] : []);
     const photoId = result && "photoId" in result ? result.photoId : undefined;
     const checkInId = result && "checkInId" in result ? result.checkInId : undefined;
     return wantsJson
@@ -102,7 +101,7 @@ export async function POST(request: NextRequest) {
     const message = error instanceof Error ? error.message : "Something went wrong.";
     const code = error instanceof mutations.MutationError ? error.code : "failed";
     logger.warn("Mutation failed", { action: actionName, userId: user?.id, ip, code, error: message, ms: Date.now() - start });
-    const redirectToPath = withMutationError(fallback, code, message);
+    const redirectToPath = withMutationError(fallbackPath(request), code, message);
     if (error instanceof mutations.MutationConflictError) {
       // The client keeps the person's edits on screen and asks what to do, so it needs the current values.
       return wantsJson
