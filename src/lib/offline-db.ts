@@ -43,7 +43,7 @@ export function restaurantIdFromQueuedAction(action: QueuedAction) {
   return restaurantIdFromPayload(action.payload);
 }
 
-function restaurantIdFromPayload(payload: unknown) {
+export function restaurantIdFromPayload(payload: unknown) {
   if (Array.isArray(payload)) {
     const entry = payload.find((candidate): candidate is [string, string] =>
       Array.isArray(candidate) && candidate[0] === "restaurantId" && typeof candidate[1] === "string"

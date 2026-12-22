@@ -28,4 +28,8 @@ if (!worker.includes("/offline")) {
   throw new Error("The generated service worker does not precache /offline.");
 }
 
+if (/url:\s*"\/offline",\s*revision:\s*[^"\s]/.test(worker)) {
+  console.warn("⚠ /offline has no revision because the build has no commit. Devices may keep an old offline page after an update.");
+}
+
 console.log(`Verified ${path.relative(process.cwd(), workerPath)} (${worker.length} bytes).`);

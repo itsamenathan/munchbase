@@ -1,10 +1,12 @@
 import { submitMutationData } from "@/lib/mutation-client";
-import { createOfflineMutationId, getQueuedActions, removeQueuedAction, updateQueuedActionFailure } from "@/lib/offline-db";
+import { createOfflineMutationId, getQueuedActions, removeQueuedAction, updateQueuedActionFailure, type QueuedAction } from "@/lib/offline-db";
 import { restoreMutationFormData } from "@/lib/offline-mutations";
 import type { EditConflict } from "@/lib/entry-edit";
 
-type Blocker =
+export type Blocker =
   | { kind: "conflict"; actionId: number; message: string; fields: EditConflict[] }
+  /** The server answered and refused the change. */
+  | { kind: "rejected"; actionId: number; message: string }
   | { kind: "network" | "storage" | "response"; message: string };
 
 function message(error: unknown) {
@@ -22,7 +24,8 @@ async function submit(form: FormData) {
   }
 }
 
-export async function replayQueue(userId: number): Promise<{ succeeded: number; blocker?: Blocker }> {
+/** Sends queued changes in order, stopping at the first one that does not go through. */
+export async function replayQueue(userId: number, onSynced?: (action: QueuedAction) => void): Promise<{ succeeded: number; blocker?: Blocker }> {
   let succeeded = 0;
   try {
     for (const action of await getQueuedActions(userId)) {
@@ -39,10 +42,14 @@ export async function replayQueue(userId: number): Promise<{ succeeded: number; 
         await updateQueuedActionFailure(action.id, result.message);
         const blocker: Blocker = result.code === "conflict"
           ? { kind: "conflict", actionId: action.id, message: result.message, fields: result.conflicts ?? [] }
-          : { kind: "response", message: result.message };
+          // Being signed out says nothing about this change, so it is not the one to blame.
+          : result.code === "auth" || result.code === "csrf"
+            ? { kind: "response", message: result.message }
+            : { kind: "rejected", actionId: action.id, message: result.message };
         return { succeeded, blocker };
       }
       await removeQueuedAction(action.id);
+      onSynced?.(action);
       succeeded++;
     }
     return { succeeded };

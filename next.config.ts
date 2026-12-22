@@ -60,7 +60,8 @@ const withSerwist = withSerwistInit({
   swDest: "public/sw.js",
   scope: "/",
   register: true,
-  reloadOnOnline: true,
+  // AppShell reloads after reconnecting, once waiting changes are sent and nothing is being edited.
+  reloadOnOnline: false,
   disable: process.env.NODE_ENV !== "production",
   injectionPoint: "self.__MUNCHBASE_MANIFEST",
 });

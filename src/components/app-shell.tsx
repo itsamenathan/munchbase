@@ -21,7 +21,7 @@ import { NetworkStatus } from "@/components/shared/network-status";
 import { InstallPrompt } from "@/components/shared/install-prompt";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useHaptics } from "@/hooks/use-haptics";
-import { AppMutationProvider, type AppMutationResult } from "@/hooks/use-app-mutation";
+import { AppMutationProvider } from "@/hooks/use-app-mutation";
 import { EditSessionProvider, useEditSessionState, useGuardedNavigation } from "@/hooks/use-edit-session";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOverlayRoute } from "@/hooks/use-overlay-route";
@@ -35,14 +35,7 @@ import { useRestaurantFilter } from "@/hooks/use-restaurant-filter";
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 import { useTheme } from "@/hooks/use-theme";
 import { deriveAppRouteState } from "@/lib/app-route-state";
-import { cacheAppStateSnapshot, reportCacheFailure, type SerializedFormData } from "@/lib/offline-db";
-import {
-  applyOfflineMutation,
-  serializeMutationFormData,
-  supportsOfflineMutation,
-  UnsupportedOfflineMutationError,
-} from "@/lib/offline-mutations";
-import { submitMutationData, type MutationOptions } from "@/lib/mutation-client";
+import { editableRatings } from "@/lib/entry-edit";
 import {
   addHref,
   addListHistoryDepth,
@@ -55,7 +48,7 @@ import {
   type RestaurantOrigin,
 } from "@/lib/routes";
 import { compareRestaurantNames } from "@/lib/restaurant-sort";
-import type { AppState, RatingDefinition } from "@/lib/types";
+import type { RatingDefinition } from "@/lib/types";
 
 const ORIGIN_LABEL: Record<RestaurantOrigin, string> = {
   explore: "Explore",
@@ -63,46 +56,22 @@ const ORIGIN_LABEL: Record<RestaurantOrigin, string> = {
   checkins: "Check-ins",
 };
 
-function offlineMutationFailure(message: string, redirectTo: string): AppMutationResult {
-  return { ok: false, code: "offline", message, redirectTo, queued: false };
-}
-
 export default function AppShell({
-  state: initialState,
   children,
   offlineShell = false,
 }: {
-  state: AppState;
   children?: React.ReactNode;
   offlineShell?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const {
-    online,
-    pendingRestaurantIds,
-    queuedCount,
-    queueMutation,
-    createMutationId,
-    reportBlocked,
-    markOriginUnavailable,
-  } = useNetworkStatus();
-  const [state, setState] = useState(initialState);
-  const stateRef = useRef(initialState);
-  const serverStateRef = useRef(initialState);
+  const { online, state, submit, pendingRestaurantIds, reloadDue, syncing, reportBlocked } = useNetworkStatus();
   const haptics = useHaptics();
   const theme = useTheme();
   const restaurantOpenedInAppRef = useRef(false);
   const addListOpenedInAppRef = useRef(false);
   const canWrite = true;
-
-  useEffect(() => {
-    if (serverStateRef.current === initialState) return;
-    serverStateRef.current = initialState;
-    stateRef.current = initialState;
-    setState(initialState);
-  }, [initialState]);
 
   useEffect(() => {
     if (offlineShell || !searchParams.has("__offlineReconnect")) return;
@@ -137,10 +106,6 @@ export default function AppShell({
   useEffect(() => {
     if (!addListOpen) addListOpenedInAppRef.current = false;
   }, [addListOpen]);
-
-  useEffect(() => {
-    void cacheAppStateSnapshot(state).catch(reportCacheFailure);
-  }, [state]);
 
   const directNavigation = useMemo(() => {
     const local = (href: string, replace: boolean) => {
@@ -207,8 +172,13 @@ export default function AppShell({
   const wideLayout = useMediaQuery("(min-width: 760px)");
   const renderDetailInPane = wideLayout || Boolean(selectedEntryId && initialEntryEdit);
 
-  // Not while changes are waiting to sync (a refresh would replace them with the server's older copy) or while editing.
-  useRefreshOnReturn(navigate.refresh, online && queuedCount === 0 && !initialEntryEdit);
+  // Not while editing. Changes waiting to sync are shown on top of whatever the server returns.
+  useRefreshOnReturn(navigate.refresh, online && !initialEntryEdit);
+
+  // Moving around offline bypasses Next's router, so start it afresh after reconnecting. An open edit comes first.
+  useEffect(() => {
+    if (reloadDue && !syncing && !initialEntryEdit) window.location.reload();
+  }, [initialEntryEdit, reloadDue, syncing]);
 
   const navigateRoot = (tab: BottomTab) => {
     prepareRootNavigation(tab);
@@ -370,73 +340,7 @@ export default function AppShell({
 
   const addListOpenedInApp = useCallback(() => addListOpenedInAppRef.current, []);
 
-  const submitAppMutation = useCallback(async (formData: FormData, options?: MutationOptions): Promise<AppMutationResult> => {
-    const action = String(formData.get("__action") ?? "");
-    const redirectTo = `${window.location.pathname}${window.location.search}`;
-    const requestMutationId = createMutationId();
-    if (supportsOfflineMutation(action)) formData.set("__mutationId", requestMutationId);
-    let payload: SerializedFormData;
-    try {
-      payload = serializeMutationFormData(formData);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "This change needs a connection.";
-      reportBlocked(message);
-      return offlineMutationFailure(message, redirectTo);
-    }
-
-    const queue = async () => {
-      if (!supportsOfflineMutation(action)) throw new UnsupportedOfflineMutationError();
-      const nextState = applyOfflineMutation(stateRef.current, action, payload, requestMutationId);
-      await queueMutation(action, payload, nextState, requestMutationId);
-      stateRef.current = nextState;
-      setState(nextState);
-      return { ok: true, redirectTo, queued: true } satisfies AppMutationResult;
-    };
-
-    if (!online) {
-      try {
-        return await queue();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "This change could not be saved offline.";
-        reportBlocked(message);
-        return offlineMutationFailure(message, redirectTo);
-      }
-    }
-
-    try {
-      const result = await submitMutationData(formData, options);
-      if (result.ok && supportsOfflineMutation(action)) {
-        try {
-          const nextState = applyOfflineMutation(stateRef.current, action, payload, requestMutationId);
-          stateRef.current = nextState;
-          setState(nextState);
-        } catch (error) {
-          reportCacheFailure(error);
-        }
-      }
-      return { ...result, queued: false };
-    } catch (error) {
-      if (supportsOfflineMutation(action)) {
-        try {
-          markOriginUnavailable();
-          return await queue();
-        } catch (queueError) {
-          const message = queueError instanceof Error ? queueError.message : "This change could not be saved offline.";
-          reportBlocked(message);
-          return offlineMutationFailure(message, redirectTo);
-        }
-      }
-      const message = error instanceof Error ? error.message : "This change needs a connection.";
-      reportBlocked(message);
-      return offlineMutationFailure(message, redirectTo);
-    }
-  }, [createMutationId, markOriginUnavailable, online, queueMutation, reportBlocked]);
-
-  // Global ratings (go back, price, stars) are kept apart from the list-level ones.
-  const ratingDefinitionsForEdit = useMemo(
-    () => [...activeState.globalRatingDefinitions, ...activeState.allRatingDefinitions],
-    [activeState.globalRatingDefinitions, activeState.allRatingDefinitions],
-  );
+  const ratingDefinitionsForEdit = useMemo(() => editableRatings(state), [state]);
   const handleMutationFailure = useCallback((result: { message: string; redirectTo: string }) => {
     // Navigating asks the server again, which would drop a draft, and leave for sign-in once signed out.
     if (initialEntryEdit) reportBlocked(result.message);
@@ -448,7 +352,7 @@ export default function AppShell({
     restaurantOrigin: selectedEntryOrigin,
     addListStep: activeAddListStep,
     addListOpenedInApp,
-    submitMutation: submitAppMutation,
+    submitMutation: submit,
     ratingDefinitions: ratingDefinitionsForEdit,
     onEditSaved: editSession.finish,
     onEditRejected: editSession.value.setProblem,
@@ -481,7 +385,7 @@ export default function AppShell({
   }, [askBeforeLeaving, navigate, online, reportBlocked]);
 
   return (
-    <AppMutationProvider submit={submitAppMutation}>
+    <AppMutationProvider submit={submit}>
     <EditSessionProvider value={editSession.value}>
     <PhotoUploadProvider key={activeState.user.id} restaurantId={selectedEntry?.id ?? null}>
     <ToastProvider>

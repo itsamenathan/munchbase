@@ -1,8 +1,8 @@
 import { localDateTimeInputValue } from "@/lib/datetime";
+import { editableRatings, submittedNotes, submittedRatingIds, submittedRatingValue } from "@/lib/entry-edit";
 import { readLatitude, readLongitude } from "@/lib/coordinates";
 import { buildNotes } from "@/lib/note-sections";
 import type { SerializedFormData } from "@/lib/offline-db";
-import { serializeRatingValues, validateRatingValue } from "@/lib/ratings";
 import type { AppState, Restaurant } from "@/lib/types";
 
 const SUPPORTED_ACTIONS = new Set([
@@ -69,24 +69,12 @@ function updateNotesAndRatings(state: AppState, payload: SerializedFormData) {
   const restaurant = state.allRestaurants.find((entry) => entry.id === restaurantId);
   if (!restaurant) throw new Error("Restaurant not found in the offline cache.");
 
-  const noteUpdates: Record<number, string> = {};
-  for (const [key, submittedValue] of payload) {
-    if (!key.startsWith("note:")) continue;
-    const definitionId = Number(key.slice("note:".length));
-    if (Number.isInteger(definitionId)) noteUpdates[definitionId] = submittedValue;
-  }
-
+  const form = restoreMutationFormData(payload);
   const ratings = [...restaurant.ratings];
-  const ratingKeys = new Set(payload.map(([key]) => key).filter((key) => key.startsWith("rating:")));
-  for (const key of ratingKeys) {
-    const definitionId = Number(key.slice("rating:".length));
-    const definition = state.allRatingDefinitions.find((candidate) => candidate.id === definitionId);
+  for (const definitionId of submittedRatingIds(form)) {
+    const definition = editableRatings(state).find((candidate) => candidate.id === definitionId);
     if (!definition) continue;
-    const submitted = values(payload, key).filter(Boolean);
-    const raw = definition.type === "multi"
-      ? serializeRatingValues(submitted)
-      : values(payload, key).at(-1) ?? "";
-    const nextValue = validateRatingValue(definition, raw);
+    const nextValue = submittedRatingValue(definition, form);
     const existingIndex = ratings.findIndex((rating) => rating.definitionId === definitionId);
     if (!nextValue) {
       if (existingIndex >= 0) ratings.splice(existingIndex, 1);
@@ -99,7 +87,7 @@ function updateNotesAndRatings(state: AppState, payload: SerializedFormData) {
 
   return replaceRestaurant(state, {
     ...restaurant,
-    notes: buildNotes(restaurant.notes, noteUpdates),
+    notes: buildNotes(restaurant.notes, submittedNotes(form)),
     ratings,
   });
 }
@@ -155,8 +143,11 @@ function createCheckIn(state: AppState, payload: SerializedFormData, mutationId:
   const restaurantId = positiveId(payload, "restaurantId");
   const restaurant = state.allRestaurants.find((entry) => entry.id === restaurantId);
   if (!restaurant) throw new Error("Restaurant not found in the offline cache.");
+  const id = temporaryCheckInId(mutationId);
+  // The same change can be applied twice: snapshots saved by older versions already include it.
+  if (restaurant.checkIns.some((candidate) => candidate.id === id)) return state;
   const checkIn = {
-    id: temporaryCheckInId(mutationId),
+    id,
     authorName: state.user.name,
     visitedAt: value(payload, "visitedAt") || localDateTimeInputValue(),
     notes: null,

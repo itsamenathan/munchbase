@@ -3,18 +3,38 @@
 import { useNetworkStatus } from "@/hooks/use-network-status";
 
 export function NetworkStatus() {
-  const { online, queuedCount, blockedMessage, syncedMessage, syncError, syncConflict, resolveSyncConflict, syncing, lastSyncedAt } = useNetworkStatus();
+  const { online, queuedCount, blockedMessage, syncedMessage, syncBlocker, blockedRestaurantName, resolveSyncBlocker, syncing, lastSyncedAt } = useNetworkStatus();
 
-  if (syncConflict && online) {
+  if (syncBlocker?.kind === "conflict" && online) {
     return (
       <div className="offline-banner conflict-sync-banner" role="alert">
-        <strong>{syncConflict.message}</strong>
+        <strong>{syncBlocker.message}</strong>
         <span>
-          Your change while offline: {syncConflict.fields.map((field) => `${field.label} (now: ${field.display})`).join(", ")}.
+          Your change while offline: {syncBlocker.fields.map((field) => `${field.label} (now: ${field.display})`).join(", ")}.
         </span>
         <span className="conflict-actions">
-          <button type="button" onClick={() => void resolveSyncConflict("keep")}>Keep my changes</button>
-          <button type="button" className="ghost-button" onClick={() => void resolveSyncConflict("discard")}>Use their version</button>
+          <button type="button" onClick={() => void resolveSyncBlocker("keep")}>Keep my changes</button>
+          <button type="button" className="ghost-button" onClick={() => void resolveSyncBlocker("discard")}>Use their version</button>
+        </span>
+      </div>
+    );
+  }
+
+  if (syncBlocker?.kind === "rejected" && online) {
+    const behind = queuedCount - 1;
+    return (
+      <div className="offline-banner conflict-sync-banner" role="alert">
+        <strong>A change{blockedRestaurantName ? ` to ${blockedRestaurantName}` : ""} couldn’t be saved: {syncBlocker.message}</strong>
+        {behind > 0 ? <span>{behind} other change{behind === 1 ? " is" : "s are"} waiting behind it.</span> : null}
+        <span className="conflict-actions">
+          <button type="button" onClick={() => void resolveSyncBlocker("keep")}>Try again</button>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => { if (confirm("Discard this change? It was made offline and is only on this device.")) void resolveSyncBlocker("discard"); }}
+          >
+            Discard change
+          </button>
         </span>
       </div>
     );
@@ -25,10 +45,10 @@ export function NetworkStatus() {
   }
 
   if (online) {
-    if (syncError) {
+    if (syncBlocker) {
       return (
         <div className="offline-banner" role="alert">
-          {queuedCount > 0 ? `${queuedCount} pending. ` : ""}Sync failed: {syncError}
+          {queuedCount > 0 ? `${queuedCount} pending. ` : ""}Sync failed: {syncBlocker.message}
         </div>
       );
     }

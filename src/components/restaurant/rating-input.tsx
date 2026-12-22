@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ratingText, ratingTitle, returnLabels } from "@/lib/rating-text";
+import { ratingField } from "@/lib/entry-edit";
 import type { LucideIcon } from "lucide-react";
 import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition } from "./rating-common";
 import { parseRatingValues } from "@/lib/ratings";
@@ -19,7 +20,7 @@ function ratingOptions(definition: RatingDefinition) {
 }
 
 export function RatingInput({ definition, value, disabled }: { definition: RatingDefinition; value: string; disabled: boolean }) {
-  const fieldName = `rating:${definition.id}`;
+  const fieldName = ratingField(definition.id);
   if (definition.presetKey === "go_back") {
     return (
       <select name={fieldName} aria-label={ratingTitle(definition)} defaultValue={value} disabled={disabled}>

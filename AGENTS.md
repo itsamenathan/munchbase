@@ -87,9 +87,9 @@ Two people can edit the same Restaurant, so saving the edit form (`updateEntryAn
 
 - Every `note:<id>` and `rating:<id>` field in the edit form travels with a `base:<same key>` field holding the value it had when editing began. `pruneUnchangedFields` (`src/lib/entry-edit.ts`) drops unchanged fields before submitting, so a save only carries what the person edited.
 - The server (`updateEntryAndRatings` in `src/lib/mutations.ts`) runs in one transaction. If a posted field's stored value differs from its base *and* from the submitted value, it writes nothing and throws `MutationConflictError`; `/mutate` answers JSON with `code: "conflict"`, HTTP 409, and `conflicts` (key, current value, label, display text). Fields posted without a base are applied unchecked.
-- The edit form stays on screen and offers "Keep my changes" (move the base forward, then save) or "Use their version". A queued offline edit that conflicts during sync raises the same choice in the offline banner (`syncConflict` in `use-network-status.tsx`); the queued payload carries its bases, so no extra storage is needed.
+- The edit form stays on screen and offers "Keep my changes" (move the base forward, then save) or "Use their version". A queued offline edit that conflicts during sync raises the same choice in the offline banner (`syncBlocker` in `use-network-status.tsx`); the queued payload carries its bases, so no extra storage is needed.
 - Pressing Edit fetches `/api/restaurants/[id]/edit-state` so editing starts from what is stored now. The Restaurant detail remounts when edit mode opens, so those values travel through `EditSessionProvider` (`use-edit-session.tsx`). The app also refreshes server data when it returns to the foreground (`use-refresh-on-return.ts`), unless changes are waiting to sync.
-- Global ratings live in `globalRatingDefinitions`, not `allRatingDefinitions` (list-level only); anything comparing rating values needs both.
+- Global ratings live in `globalRatingDefinitions`, not `allRatingDefinitions` (list-level only); anything comparing rating values needs both. Use `editableRatings(state)` from `src/lib/entry-edit.ts`, which also owns the form's field names.
 
 ### Leaving an edit
 `use-edit-session.tsx` owns an open edit: its history entries, starting values, a refused save, and the question before a draft is lost.
@@ -117,7 +117,7 @@ Take photo (in `restaurant-photos.tsx`) opens a full-screen camera (`src/compone
 The Restaurant detail and List settings appear in place of the list on phones and beside it from 760px up. AppShell renders only the one that is showing (`useMediaQuery("(min-width: 760px)")`), since mounting every layout and hiding the rest with CSS duplicated state and caused bugs. Keep that media query in step with the breakpoint in `layout.css`.
 
 ### AppState / data loading
-`getAppState(user, listId)` in `src/lib/db.ts` loads all app data in one server-side call. It returns an `AppState` object (typed in `src/lib/types.ts`) that is passed into the `AppShell` client component. The client re-derives filtered state (active list, visible restaurants, rating definitions) from this object without further fetches.
+`getAppState(user, listId)` in `src/lib/db.ts` loads all app data in one server-side call. It returns an `AppState` object (typed in `src/lib/types.ts`) that is passed into `NetworkProvider`. AppShell reads it back with `useNetworkStatus().state`, which adds the changes still waiting on this device. The client re-derives filtered state (active list, visible restaurants, rating definitions) from this object without further fetches.
 
 ### AppShell
 `src/components/app-shell.tsx` is the main `"use client"` component. It is composition and wiring — the state itself lives in dedicated modules:
@@ -136,7 +136,15 @@ Restaurant detail and settings panels render inline inside AppShell — `/restau
 **Overlay close is two-pathed.** Every overlay must handle both "opened from inside the app" (pop history with `router.back()`) and "deep-linked into" (`router.replace()` to a fallback, because `back()` would leave Munchbase). `useOverlayRoute` encapsulates this. The Add list wizard is deliberately *not* using it: it pushes one entry per step and rewinds with `history.go(-addListHistoryDepth(step))`.
 
 ### Offline / IndexedDB
-`src/lib/offline-db.ts` manages an IndexedDB store (`munchbase-offline`) with object stores for restaurants, lists, app-state, and a sync-queue for deferred mutations.
+`src/lib/offline-db.ts` manages an IndexedDB store (`munchbase-offline`) with object stores for restaurants, lists, app-state, and a sync-queue for deferred mutations. Raising its version makes a rollback to an older build impossible without losing queued changes.
+
+`PendingChanges` (`src/lib/pending-changes.ts`, created by `NetworkProvider`) owns every change that has not reached the server:
+
+- What the screen shows is derived: the server's state with the queue applied on top. Never store a copy with changes mixed in. The saved snapshot is the server's state too.
+- While an older change to the same Restaurant is waiting, an online save joins the queue behind it, so the older one cannot overwrite it.
+- A sync stops at the first change that does not go through (`Blocker` in `src/lib/offline-replay.ts`). The banner offers a choice for a conflict, and Try again or Discard change for one the server refused. Being signed out is not blamed on the change.
+- After a reconnect AppShell reloads the page (`reloadDue`), but only once syncing has finished and no edit is open. Serwist's own `reloadOnOnline` is off because it dropped drafts.
+- `/offline` is precached with the build's commit as its revision (`src/sw.ts`), so each deploy fetches the page that matches its scripts.
 
 ### Auth
 Cookie-based sessions. `currentUser()` in `src/lib/auth.ts` reads the session cookie and returns the user or null. Sessions expire automatically; the DB cleans them on every startup.
@@ -176,6 +184,7 @@ Cookie-based sessions. `currentUser()` in `src/lib/auth.ts` reads the session co
 | `src/lib/ratings.ts` | Rating logic, preset definitions, value validation |
 | `src/lib/rating-text.ts` | What a rating says in words (title, value); used by badges, Map popups, filters and conflict messages |
 | `src/lib/restaurant-lifecycle.ts` | Adds and removes a Restaurant with its Place, List membership and photo files |
+| `src/lib/pending-changes.ts` | Changes waiting to sync, and the state shown because of them |
 | `src/lib/photon.ts` | Every Photon request: Place search, nearby places, reverse geocoding |
 | `src/lib/auth.ts` | Session creation/reading, password hashing |
 | `src/app/styles/tokens.css` | CSS custom properties (colors, spacing, etc.) |

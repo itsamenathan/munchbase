@@ -18,7 +18,9 @@ const serwist = new Serwist({
     ...self.__MUNCHBASE_MANIFEST,
     // This route contains no user data. It mounts AppShell from IndexedDB when
     // an authenticated route cannot reach the server.
-    { url: "/offline", revision: null },
+    // It names this build's scripts, so each build has to fetch it again: with no
+    // revision, an updated worker would keep the old page and delete its scripts.
+    { url: "/offline", revision: process.env.NEXT_PUBLIC_APP_COMMIT || null },
   ],
   precacheOptions: {
     cleanupOutdatedCaches: true,

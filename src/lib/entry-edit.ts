@@ -1,13 +1,24 @@
-// Shared by the edit form (to send only what changed) and the server (to detect
-// that someone else changed a field first). Each posted `note:<id>` and
+// The notes and ratings edit, shared by the form (to send only what changed), the
+// server (to detect that someone else changed a field first) and the offline copy.
+// Only this file knows the field names; they are also stored in offline queues, so
+// they cannot change. Each posted `note:<id>` and
 // `rating:<id>` field travels with a `base:<same key>` field holding the value it
 // had when editing began.
 import { ratingText, returnLabels } from "@/lib/rating-text";
 import { parseNotes } from "@/lib/note-sections";
-import { parseRatingValues, serializeRatingValues } from "@/lib/ratings";
-import type { RatingDefinition } from "@/lib/types";
+import { parseRatingValues, serializeRatingValues, validateRatingValue } from "@/lib/ratings";
+import type { AppState, RatingDefinition } from "@/lib/types";
 
-export const BASE_PREFIX = "base:";
+const BASE_PREFIX = "base:";
+
+export const noteField = (sectionId: number) => `note:${sectionId}`;
+export const ratingField = (definitionId: number) => `rating:${definitionId}`;
+export const baseField = (field: string) => BASE_PREFIX + field;
+
+/** Every rating an edit can carry. Global ratings are kept apart from the list-level ones in AppState. */
+export function editableRatings(state: Pick<AppState, "globalRatingDefinitions" | "allRatingDefinitions">) {
+  return [...state.globalRatingDefinitions, ...state.allRatingDefinitions];
+}
 
 /**
  * A field whose stored value no longer matches what the editor started from.
@@ -65,6 +76,52 @@ function formString(formData: FormData, key: string) {
 
 function fieldKeys(formData: FormData, prefix: "note:" | "rating:") {
   return [...new Set([...formData.keys()].filter((key) => key.startsWith(prefix)))];
+}
+
+function fieldIds(formData: FormData, prefix: "note:" | "rating:") {
+  return fieldKeys(formData, prefix).map((key) => Number(key.slice(prefix.length))).filter(Number.isInteger);
+}
+
+/** The submitted notes, keyed by section id. */
+export function submittedNotes(formData: FormData) {
+  const notes: Record<number, string> = {};
+  for (const id of fieldIds(formData, "note:")) notes[id] = formString(formData, noteField(id)).trim();
+  return notes;
+}
+
+/** The ids of the ratings in this edit. */
+export function submittedRatingIds(formData: FormData) {
+  return fieldIds(formData, "rating:");
+}
+
+function submittedEntries(formData: FormData, definitionId: number) {
+  return formData.getAll(ratingField(definitionId)).filter((entry): entry is string => typeof entry === "string");
+}
+
+/** The value to store for a submitted rating, or "" to clear it. Throws when the rating does not allow it. */
+export function submittedRatingValue(definition: RatingDefinition, formData: FormData) {
+  // A `multi` field posts one entry per ticked checkbox; every other type
+  // posts a single entry (an empty one when the input is cleared).
+  const submitted = submittedEntries(formData, definition.id);
+  return validateRatingValue(definition, definition.type === "multi"
+    ? serializeRatingValues(submitted.filter(Boolean))
+    : submitted[submitted.length - 1] ?? "");
+}
+
+/** True when the stored note is neither what the editor started from nor what they are saving. Without a base it is not checked. */
+export function noteConflicts(formData: FormData, sectionId: number, current: string) {
+  const key = noteField(sectionId);
+  return formData.has(baseField(key)) &&
+    !sameNoteValue(current, formString(formData, baseField(key))) &&
+    !sameNoteValue(current, formString(formData, key));
+}
+
+/** `noteConflicts` for a rating. */
+export function ratingConflicts(formData: FormData, definition: RatingDefinition, current: string) {
+  const baseKey = baseField(ratingField(definition.id));
+  return formData.has(baseKey) &&
+    !sameRatingValue(definition, current, formString(formData, baseKey)) &&
+    !sameRatingValue(definition, current, normalizeSubmittedRating(definition, submittedEntries(formData, definition.id)));
 }
 
 /**
