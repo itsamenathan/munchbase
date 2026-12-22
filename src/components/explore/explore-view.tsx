@@ -1,6 +1,6 @@
 "use client";
 
-import { returnTitle, returnLabels, returnRating } from "@/lib/return-rating";
+import { ratingSentence, ratingTitle } from "@/lib/rating-text";
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { ChevronRight, ClipboardList, Plus, Search, SlidersHorizontal, X } from "lucide-react";
@@ -92,11 +92,10 @@ export function ExploreView({
   const isFiltered = Boolean(query || ratingFilterActive);
   const sections = showMap ? [] : buildSections(filter, locationCoords);
   const singleList = sections.length === 1 && !sections[0].showDistance;
-  const valueLabel = selectedFilterDefinition?.presetKey === "go_back"
-    ? returnLabels[returnRating(filterValue)]
-    : selectedFilterDefinition?.type === "boolean"
-    ? (filterValue === "true" ? "Yes" : "No")
-    : filterValue;
+  // The filter value is one label, so a Multiple choice filter reads like a plain choice.
+  const filterLabel = selectedFilterDefinition
+    ? ratingSentence({ ...selectedFilterDefinition, type: selectedFilterDefinition.type === "multi" ? "choice" : selectedFilterDefinition.type }, filterValue)
+    : "";
 
   return (
     <div className={`explore-view${showMap ? " explore-map" : ""}`}>
@@ -167,7 +166,7 @@ export function ExploreView({
             >
               <option value="">Any rating</option>
               {definitions.filter((d) => d.active).map((d) => (
-                <option key={d.id} value={d.id}>{d.presetKey === "go_back" ? returnTitle : d.name}</option>
+                <option key={d.id} value={d.id}>{ratingTitle(d)}</option>
               ))}
             </select>
           </label>
@@ -184,7 +183,7 @@ export function ExploreView({
       ) : ratingFilterActive && selectedFilterDefinition ? (
         <button type="button" className="active-filter-chip" onClick={() => filter.setFiltersOpen(true)}>
           <SlidersHorizontal size={14} />
-          {selectedFilterDefinition.presetKey === "go_back" ? valueLabel : `${selectedFilterDefinition.name}: ${valueLabel}`}
+          {filterLabel}
         </button>
       ) : null}
 

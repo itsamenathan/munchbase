@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { distanceMiles, NEARBY_RADIUS_MILES, type Coords } from "@/lib/distance";
+import { notesText } from "@/lib/note-sections";
 import { parseRatingValues } from "@/lib/ratings";
 import { restaurantSearch } from "@/lib/restaurant-search";
 import { compareRestaurantNames } from "@/lib/restaurant-sort";
@@ -50,7 +51,7 @@ export function useRestaurantFilter({ restaurants: source, definitions, location
   const restaurants = useMemo(() => {
     const matches = restaurantSearch(query);
     return source.filter((r) => {
-      const raw = [r.name, r.address, r.notes].filter(Boolean).join(" ");
+      const raw = [r.name, r.address, notesText(r.notes)].filter(Boolean).join(" ");
       const textMatch = matches(raw);
       const ratingMatch =
         !ratingFilterActive ||

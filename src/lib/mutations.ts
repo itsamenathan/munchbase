@@ -1,4 +1,6 @@
-import { returnTitle } from "@/lib/return-rating";
+import { readLatitude, readLongitude } from "@/lib/coordinates";
+import { ratingTitle } from "@/lib/rating-text";
+import { createRestaurant, removeRestaurant, removeUser } from "@/lib/restaurant-lifecycle";
 import { revalidatePath } from "next/cache";
 import { createSession, currentUser, hashPassword } from "@/lib/auth";
 import { localDateTimeInputValue } from "@/lib/datetime";
@@ -169,11 +171,7 @@ export async function deleteRestaurant(formData: FormData) {
   await requireUser();
   const restaurantId = Number(text(formData, "restaurantId"));
   const listId = Number(text(formData, "listId")) || null;
-  const db = getDb();
-  const restaurant = db.prepare("SELECT place_id AS placeId FROM restaurants WHERE id = ?").get(restaurantId) as { placeId: number } | undefined;
-  if (!restaurant) throw new Error("Restaurant not found.");
-  db.prepare("DELETE FROM restaurants WHERE id = ?").run(restaurantId);
-  db.prepare("DELETE FROM places WHERE id = ?").run(restaurant.placeId);
+  await removeRestaurant(getDb(), restaurantId);
   revalidateApp();
   return { redirectTo: tabHref("explore", listId) };
 }
@@ -182,9 +180,7 @@ export async function deleteUser(formData: FormData) {
   const admin = await requireAdmin();
   const userId = Number(text(formData, "userId"));
   if (admin.id === userId) throw new Error("You cannot delete your own account.");
-  const user = getDb().prepare("SELECT id FROM users WHERE id = ?").get(userId) as { id: number } | undefined;
-  if (!user) throw new Error("User not found.");
-  getDb().prepare("DELETE FROM users WHERE id = ?").run(userId);
+  await removeUser(getDb(), userId);
   revalidateApp();
 }
 
@@ -273,8 +269,8 @@ export async function addRestaurant(formData: FormData) {
 
   const name = text(formData, "name") || parsedGoogleMapsUrl?.name || "";
   if (!name) throw new Error("Restaurant name is required.");
-  const manualLat = text(formData, "lat") ? Number(text(formData, "lat")) : null;
-  const manualLon = text(formData, "lon") ? Number(text(formData, "lon")) : null;
+  const manualLat = readLatitude(text(formData, "lat"));
+  const manualLon = readLongitude(text(formData, "lon"));
   const hasParsedCoords = parsedGoogleMapsUrl?.lat !== undefined && parsedGoogleMapsUrl.lon !== undefined;
   const osmType = text(formData, "osmType") || (hasParsedCoords && parsedGoogleMapsUrl ? "google_maps_url" : null);
   const osmId = text(formData, "osmId") || (hasParsedCoords && parsedGoogleMapsUrl ? googleMapsPlaceId(parsedGoogleMapsUrl.finalUrl) : null);
@@ -284,83 +280,22 @@ export async function addRestaurant(formData: FormData) {
   const address = text(formData, "address") || parsedGoogleMapsUrl?.address || reverseGeocodedAddress || null;
   const rawJson = text(formData, "rawJson") || parsedGoogleMapsUrl?.rawJson || null;
   const googleMapsUrl = parsedGoogleMapsUrl?.sourceUrl ?? null;
-  const db = getDb();
-  let placeId: number | undefined;
-  if (osmType && osmId) {
-    const existing = db.prepare("SELECT id FROM places WHERE osm_type = ? AND osm_id = ?").get(osmType, osmId) as
-      | { id: number }
-      | undefined;
-    placeId = existing?.id;
-  }
-  if (!placeId) {
-    const result = db
-      .prepare("INSERT INTO places (osm_type, osm_id, name, address, lat, lon, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(osmType, osmId, name, address, lat, lon, rawJson);
-    placeId = Number(result.lastInsertRowid);
-  }
-  db.prepare(
-    `INSERT OR IGNORE INTO restaurants
-     (place_id, notes, google_maps_url, created_by)
-     VALUES (?, ?, ?, ?)`,
-  ).run(placeId, buildNotes(null, collectNoteUpdates(formData)), googleMapsUrl, user.id);
-  const restaurant = db
-    .prepare("SELECT id FROM restaurants WHERE place_id = ?")
-    .get(placeId) as { id: number } | undefined;
-  if (!restaurant) throw new Error("Restaurant could not be created.");
-  if (listId) {
-    db.prepare("INSERT OR IGNORE INTO list_restaurants (list_id, restaurant_id) VALUES (?, ?)").run(listId, restaurant.id);
-  }
+  const restaurantId = createRestaurant(getDb(), {
+    osmType,
+    osmId,
+    name,
+    address,
+    lat,
+    lon,
+    rawJson,
+    notes: buildNotes(null, collectNoteUpdates(formData)),
+    googleMapsUrl,
+    createdBy: user.id,
+    listId,
+  });
   revalidateApp();
-  return { redirectTo: restaurantHref(restaurant.id, listId, { origin: "explore", edit: true }) };
+  return { redirectTo: restaurantHref(restaurantId, listId, { origin: "explore", edit: true }) };
 }
-
-export async function addRestaurantFromGoogleMapsUrl(formData: FormData) {
-  const listIdText = text(formData, "listId");
-  const listId = listIdText ? Number(listIdText) : null;
-  const user = await requireUser();
-  const sourceUrl = text(formData, "googleMapsUrl");
-  if (!sourceUrl) throw new MutationError("Google Maps URL is required.", "google_maps_url_required");
-
-  let parsed: Awaited<ReturnType<typeof parseGoogleMapsUrlWithRedirects>>;
-  try {
-    parsed = await parseGoogleMapsUrlWithRedirects(sourceUrl);
-  } catch {
-    throw new MutationError("We couldn't read that Google Maps URL.", "google_maps_url_unreadable");
-  }
-
-  const name = text(formData, "name") || parsed.name;
-  if (!name) throw new MutationError("Add a restaurant name for this Google Maps URL.", "restaurant_name_required");
-  if (parsed.lat === undefined || parsed.lon === undefined) {
-    throw new MutationError("We couldn't find coordinates in that Google Maps URL. Try an expanded place URL or add the restaurant manually.", "google_maps_location_missing");
-  }
-
-  const osmType = "google_maps_url";
-  const osmId = googleMapsPlaceId(parsed.finalUrl);
-  const address = parsed.address ?? await reverseGeocodeAddress(parsed.lat, parsed.lon);
-  const db = getDb();
-  const existing = db.prepare("SELECT id FROM places WHERE osm_type = ? AND osm_id = ?").get(osmType, osmId) as
-    | { id: number }
-    | undefined;
-  const placeId = existing?.id ?? Number(db
-    .prepare("INSERT INTO places (osm_type, osm_id, name, address, lat, lon, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(osmType, osmId, name, address, parsed.lat, parsed.lon, parsed.rawJson).lastInsertRowid);
-
-  db.prepare(
-    `INSERT OR IGNORE INTO restaurants
-     (place_id, notes, google_maps_url, created_by)
-     VALUES (?, ?, ?, ?)`,
-  ).run(placeId, buildNotes(null, collectNoteUpdates(formData)), parsed.sourceUrl, user.id);
-  const restaurant = db
-    .prepare("SELECT id FROM restaurants WHERE place_id = ?")
-    .get(placeId) as { id: number } | undefined;
-  if (!restaurant) throw new Error("Restaurant could not be created.");
-  if (listId) {
-    db.prepare("INSERT OR IGNORE INTO list_restaurants (list_id, restaurant_id) VALUES (?, ?)").run(listId, restaurant.id);
-  }
-  revalidateApp();
-  return { redirectTo: restaurantHref(restaurant.id, listId, { origin: "explore", edit: true }) };
-}
-
 
 export async function updateRestaurantMetadata(formData: FormData) {
   await requireUser();
@@ -373,12 +308,8 @@ export async function updateRestaurantMetadata(formData: FormData) {
 
   const name = text(formData, "name");
   if (!name) throw new Error("Restaurant name is required.");
-  const latText = text(formData, "lat");
-  const lonText = text(formData, "lon");
-  const lat = latText ? Number(latText) : null;
-  const lon = lonText ? Number(lonText) : null;
-  if (latText && (lat === null || !Number.isFinite(lat) || lat < -90 || lat > 90)) throw new Error("Latitude must be between -90 and 90.");
-  if (lonText && (lon === null || !Number.isFinite(lon) || lon < -180 || lon > 180)) throw new Error("Longitude must be between -180 and 180.");
+  const lat = readLatitude(text(formData, "lat"));
+  const lon = readLongitude(text(formData, "lon"));
 
   db.prepare(
     `UPDATE places
@@ -674,23 +605,10 @@ function findEditConflicts(db: Db, restaurantId: number, formData: FormData): Ed
       formData.getAll(key).filter((entry): entry is string => typeof entry === "string"),
     );
     if (!sameRatingValue(definition, current, formValue(baseKey)) && !sameRatingValue(definition, current, submitted)) {
-      conflicts.push({ key, current, label: definition.presetKey === "go_back" ? returnTitle : definition.name, display: describeConflictValue(definition, current) });
+      conflicts.push({ key, current, label: ratingTitle(definition), display: describeConflictValue(definition, current) });
     }
   }
   return conflicts;
-}
-
-export async function updateEntry(formData: FormData) {
-  await requireUser();
-  const restaurantId = Number(text(formData, "restaurantId"));
-  applyNoteUpdates(getDb(), restaurantId, formData);
-  revalidateApp();
-}
-
-export async function saveRatings(formData: FormData) {
-  await requireUser();
-  applyRatingUpdates(getDb(), Number(text(formData, "restaurantId")), formData);
-  revalidateApp();
 }
 
 /**

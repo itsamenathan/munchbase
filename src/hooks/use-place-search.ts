@@ -85,8 +85,12 @@ export function usePlaceSearch({ nearbyEnabled }: Options) {
         params.set("lon", String(locationCoords.lon));
       }
       if (searchGlobal) params.set("global", "1");
-      const response = await fetch(`/api/search?${params.toString()}`);
-      const data = (await response.json()) as { results?: PlaceSearchResult[]; error?: string };
+      let data: { results?: PlaceSearchResult[]; error?: string };
+      try {
+        data = await (await fetch(`/api/search?${params.toString()}`)).json();
+      } catch {
+        data = { error: "Place search failed. Check your connection and try again." };
+      }
       if (data.error) {
         setPlaceSearchStatus(data.error);
         setPlaceResults([]);

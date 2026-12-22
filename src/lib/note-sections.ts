@@ -20,6 +20,11 @@ export function parseNotes(notes: string | null): Record<number, string> {
   return result;
 }
 
+/** Stored notes without the hidden heading markers, for searching what people wrote. */
+export function notesText(notes: string | null) {
+  return notes?.replace(SECTION_MARKER_RE, " ").trim() ?? "";
+}
+
 // Merges `updates` (only ids present in the submitted form) over whatever
 // was already stored, so sections hidden by an inactive toggle keep their content.
 export function buildNotes(existingNotes: string | null, updates: Record<number, string>): string | null {

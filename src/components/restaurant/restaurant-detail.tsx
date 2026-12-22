@@ -1,4 +1,4 @@
-import { returnTitle } from "@/lib/return-rating";
+import { ratingTitle } from "@/lib/rating-text";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CalendarClock, Check, LayoutList, LocateFixed, MapPin, NotebookText, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { formatCityState } from "@/lib/address";
@@ -527,7 +527,7 @@ function RatingFields({ entry, groups }: { entry: Restaurant; groups: Restaurant
               const value = entry.ratings.find((r) => r.definitionId === d.id)?.value ?? "";
               return (
                 <div className="rating-field-row" key={d.id}>
-                  <small>{d.presetKey === "go_back" ? returnTitle : d.name}</small>
+                  <small>{ratingTitle(d)}</small>
                   <RatingInput definition={d} value={value} disabled={false} />
                 </div>
               );

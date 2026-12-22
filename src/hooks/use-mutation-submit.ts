@@ -97,7 +97,7 @@ export function useMutationSubmit({
             navigate.refresh();
           }, { once: true });
           window.history.go(-addListHistoryDepth(addListStep));
-        } else if (["addRestaurant", "addRestaurantFromGoogleMapsUrl", "attachRestaurantToList"].includes(action)) {
+        } else if (["addRestaurant", "attachRestaurantToList"].includes(action)) {
           if (fromAddSheet) navigate.replace(result.redirectTo);
           else navigate.push(result.redirectTo);
           if (!result.queued) navigate.refresh();

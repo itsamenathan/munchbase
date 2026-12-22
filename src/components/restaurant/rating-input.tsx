@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { returnTitle, returnLabels } from "@/lib/return-rating";
+import { ratingText, ratingTitle, returnLabels } from "@/lib/rating-text";
 import type { LucideIcon } from "lucide-react";
 import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition } from "./rating-common";
 import { parseRatingValues } from "@/lib/ratings";
@@ -8,8 +8,8 @@ import { DollarSign, Star, Tag } from "lucide-react";
 function ratingOptions(definition: RatingDefinition) {
   if (definition.type === "boolean") {
     return [
-      { value: "true", label: "Yes", ariaLabel: `${definition.name}: yes` },
-      { value: "false", label: "No", ariaLabel: `${definition.name}: no` },
+      { value: "true", label: ratingText(definition, "true"), ariaLabel: `${definition.name}: yes` },
+      { value: "false", label: ratingText(definition, "false"), ariaLabel: `${definition.name}: no` },
     ];
   }
   if (definition.type === "choice" && definition.options.length <= 5) {
@@ -22,7 +22,7 @@ export function RatingInput({ definition, value, disabled }: { definition: Ratin
   const fieldName = `rating:${definition.id}`;
   if (definition.presetKey === "go_back") {
     return (
-      <select name={fieldName} aria-label={returnTitle} defaultValue={value} disabled={disabled}>
+      <select name={fieldName} aria-label={ratingTitle(definition)} defaultValue={value} disabled={disabled}>
         <option value="">{returnLabels.unrated}</option>
         <option value="true">{returnLabels.true}</option>
         <option value="false">{returnLabels.false}</option>
@@ -67,15 +67,6 @@ export function RatingInput({ definition, value, disabled }: { definition: Ratin
     return <RatingChoiceInput name={fieldName} value={value} disabled={disabled} options={labelledOptions} label={definition.name} />;
   }
 
-  if (definition.type === "boolean") {
-    return (
-      <select name={fieldName} defaultValue={value} disabled={disabled}>
-        <option value="">Unset</option>
-        <option value="true">Yes</option>
-        <option value="false">No</option>
-      </select>
-    );
-  }
   if (definition.type === "choice") {
     return (
       <select name={fieldName} defaultValue={value} disabled={disabled}>
