@@ -11,7 +11,9 @@ import { RestaurantPhotos } from "./restaurant-photos";
 import { RATING_ICON_MAP, RATING_PRESETS, type RatingDefinition, repeatedIcon } from "./rating-common";
 import { useAppMutation } from "@/hooks/use-app-mutation";
 import { useEditSession } from "@/hooks/use-edit-session";
+import { useToast } from "@/hooks/use-toast";
 import { hasEntryChanges, pruneUnchangedFields, resolveEditConflict, ratingValuesFromForm, snapshotEditBase, type EditBase } from "@/lib/entry-edit";
+import { interceptPopstate } from "@/lib/popstate-interceptor";
 import type { AppState, NoteSectionDefinition, RatingValue, Restaurant } from "@/lib/types";
 
 const NOTE_PRESET_PLACEHOLDERS: Record<string, string> = Object.fromEntries(
@@ -86,7 +88,7 @@ export function RestaurantDetail({
   onClosePhoto: () => void;
 }) {
   const [entryMode, setEntryMode] = useState<"edit" | "preview">(initialEdit && canWrite ? "edit" : "preview");
-  const { conflict, setConflict, freshStart, setFreshStart } = useEditSession();
+  const { problem: sessionProblem, setProblem, freshStart, setFreshStart, guardLeaving, isGuarding, endEdit } = useEditSession();
   // Values loaded when the Edit button was pressed. This component remounts as edit
   // mode opens, so they arrive through the edit session rather than local state.
   const fresh = canWrite && initialEdit && freshStart?.restaurantId === entry.id ? freshStart : null;
@@ -106,6 +108,7 @@ export function RestaurantDetail({
   const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const { submit } = useAppMutation();
+  const { show } = useToast();
   const latInputRef = useRef<HTMLInputElement>(null);
   const lonInputRef = useRef<HTMLInputElement>(null);
 
@@ -139,7 +142,9 @@ export function RestaurantDetail({
     formData.set("restaurantId", String(entry.id));
     formData.set("listId", String(listId));
     try {
-      await submit(formData);
+      const result = await submit(formData);
+      // "offline" failures are already reported by the app.
+      if (!result.ok && result.code !== "offline") show({ message: result.message, tone: "error" });
     } finally {
       setPendingMembershipIds((prev) => {
         const next = new Set(prev);
@@ -173,17 +178,37 @@ export function RestaurantDetail({
     }
     // Opening edit mode remounts this component, which then starts from these values.
     setFreshStart(loaded ? { restaurantId: entry.id, ...loaded } : null);
-    setConflict(null);
+    setProblem(null);
     setOpeningEdit(false);
     setEditMode(true);
   };
 
   const discardDialog = useRef<HTMLDialogElement>(null);
+  // Where "Discard" goes. Null closes the edit back to the preview.
+  const leaveRef = useRef<(() => void) | null>(null);
   const hasDraft = useEffectEvent(() => {
     const form = formRef.current;
-    return form && !form.dataset.saved &&
+    return form !== null && isGuarding() &&
       hasEntryChanges(pruneUnchangedFields(new FormData(form), editableRatingDefinitions));
   });
+
+  useEffect(() => {
+    if (entryMode !== "edit") return;
+    const stopGuarding = guardLeaving((proceed) => {
+      if (!hasDraft()) return false;
+      leaveRef.current = proceed;
+      discardDialog.current?.showModal();
+      return true;
+    });
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (hasDraft()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => {
+      stopGuarding();
+      window.removeEventListener("beforeunload", warnBeforeUnload);
+    };
+  }, [entryMode, guardLeaving]);
 
   useEffect(() => {
     if (entryMode !== "edit") return;
@@ -194,6 +219,7 @@ export function RestaurantDetail({
       if (restoring) {
         event.stopImmediatePropagation();
         restoring = false;
+        leaveRef.current = null;
         discardDialog.current?.showModal();
         return;
       }
@@ -203,18 +229,25 @@ export function RestaurantDetail({
       restoring = true;
       history.forward();
     };
-    window.addEventListener("popstate", guard, true);
-    return () => window.removeEventListener("popstate", guard, true);
+    return interceptPopstate(guard);
   }, [entryMode, entry.id]);
 
   const discard = () => {
     discardDialog.current?.close();
+    endEdit();
     setFreshStart(null);
-    setConflict(null);
-    setEditMode(false);
+    setProblem(null);
+    if (leaveRef.current) leaveRef.current();
+    else setEditMode(false);
   };
 
-  const conflictFields = conflict && conflict.restaurantId === entry.id ? conflict.fields : [];
+  const problem = sessionProblem?.restaurantId === entry.id ? sessionProblem : null;
+  const conflictFields = problem?.fields ?? [];
+  const problemRef = useRef<HTMLDivElement>(null);
+  // Save sits at the end of a long form, so bring the reason into view.
+  useEffect(() => {
+    if (problem) problemRef.current?.scrollIntoView({ block: "center" });
+  }, [problem]);
 
   const resolveConflict = (choice: "keep" | "discard") => {
     const { base, replacements } = resolveEditConflict(conflictFields, choice);
@@ -235,7 +268,7 @@ export function RestaurantDetail({
       });
       setRatingsKey((key) => key + 1);
     }
-    setConflict(null);
+    setProblem(null);
   };
 
   const useCurrentLocation = () => {
@@ -336,9 +369,15 @@ export function RestaurantDetail({
             {[...new Map(ratingGroups.flatMap((g) => g.definitions).filter((d) => d.active).map((d) => [d.id, d])).values()].map((d) => (
               <input key={`base-rating-${d.id}`} type="hidden" name={`base:rating:${d.id}`} value={editBase.ratings[d.id] ?? ""} readOnly />
             ))}
+            {problem && !conflictFields.length ? (
+              <div className="conflict-banner" role="alert" ref={problemRef}>
+                <strong>{problem.message}</strong>
+                <p>Nothing was saved. Your changes are still here, so you can try again.</p>
+              </div>
+            ) : null}
             {conflictFields.length ? (
-              <div className="conflict-banner" role="alert">
-                <strong>{conflict?.message}</strong>
+              <div className="conflict-banner" role="alert" ref={problemRef}>
+                <strong>{problem?.message}</strong>
                 <p>These now hold someone else&apos;s version. Nothing was saved, and your edits are still here.</p>
                 <ul>
                   {conflictFields.map((field) => (

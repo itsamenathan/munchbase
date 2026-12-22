@@ -122,7 +122,7 @@ export function normalizeRatingDefinition(input: {
         .map((option) => option.trim())
         .filter(Boolean)
     : [];
-  const parsed = ratingDefinitionSchema.parse({
+  const result = ratingDefinitionSchema.safeParse({
     name: input.name,
     type: input.type,
     icon: input.icon || undefined,
@@ -130,6 +130,15 @@ export function normalizeRatingDefinition(input: {
     min: input.type === "scale" ? input.min || 1 : null,
     max: input.type === "scale" ? input.max || 5 : null,
   });
+  // The first problem in plain words; Zod's own message is its whole issue list as JSON.
+  if (!result.success) {
+    const field = result.error.issues[0]?.path[0];
+    if (field === "name") throw new Error("Enter a name.");
+    if (field === "options") throw new Error("Add at least two options, separated by commas.");
+    if (field === "min" || field === "max") throw new Error("Scale minimum and maximum must be whole numbers.");
+    throw new Error("Choose a field type.");
+  }
+  const parsed = result.data;
   if (parsed.type === "scale" && parsed.min >= parsed.max) {
     throw new Error("Scale minimum must be less than maximum.");
   }

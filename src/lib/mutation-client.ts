@@ -12,11 +12,17 @@ export class MutationTransportError extends Error {
   }
 }
 
-export async function submitMutationData(formData: FormData, action = "/mutate"): Promise<MutationResponse> {
+export type MutationOptions = {
+  /** Lets the request finish if the page closes while it is still running. */
+  keepalive?: boolean;
+};
+
+export async function submitMutationData(formData: FormData, { keepalive }: MutationOptions = {}): Promise<MutationResponse> {
   appendCsrfToken(formData);
-  const response = await fetch(action, {
+  const response = await fetch("/mutate", {
     method: "POST",
     body: formData,
+    keepalive,
     headers: { Accept: "application/json" },
   });
   try {
@@ -24,8 +30,4 @@ export async function submitMutationData(formData: FormData, action = "/mutate")
   } catch {
     throw new MutationTransportError(response.status);
   }
-}
-
-export async function submitMutation(form: HTMLFormElement): Promise<MutationResponse> {
-  return submitMutationData(new FormData(form), form.action || "/mutate");
 }

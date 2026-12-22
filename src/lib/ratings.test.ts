@@ -31,7 +31,9 @@ describe("ratings", () => {
   });
 
   it("requires at least two multiple choice options", () => {
-    expect(() => normalizeRatingDefinition({ name: "Cuisine", type: "multi", options: "Pizza" })).toThrow();
+    expect(() => normalizeRatingDefinition({ name: "Cuisine", type: "multi", options: "Pizza" }))
+      .toThrow("Add at least two options, separated by commas.");
+    expect(() => normalizeRatingDefinition({ name: " ", type: "boolean" })).toThrow("Enter a name.");
   });
 
   it("rejects inverted scales", () => {

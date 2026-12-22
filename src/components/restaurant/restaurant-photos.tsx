@@ -6,17 +6,15 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { startTransition, useEffect, useRef, useState, type TouchEvent } from "react";
-import { useRouter } from "next/navigation";
 import { Camera, ChevronLeft, ChevronRight, ImagePlus, Images, Pencil, Trash2, X } from "lucide-react";
 import { PhotoCamera } from "@/components/restaurant/photo-camera";
 import { useBackCloses } from "@/hooks/use-back-closes";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { cameraSession, useCameraSession } from "@/hooks/use-camera-session";
+import { useSaveChange } from "@/hooks/use-app-mutation";
 import { useToast } from "@/hooks/use-toast";
 import { canUseCamera, warmCamera } from "@/lib/camera-pick";
-import { appendCsrfToken } from "@/lib/csrf-client";
 import { formatShortDateTime } from "@/lib/datetime";
-import { submitMutationData } from "@/lib/mutation-client";
 import type { Restaurant, RestaurantPhoto } from "@/lib/types";
 
 import { usePhotoUploads } from "@/hooks/use-photo-uploads";
@@ -223,7 +221,7 @@ function PhotoCard({
   onOpen: () => void;
   onDelete: () => void;
 }) {
-  const router = useRouter();
+  const save = useSaveChange();
   const savedDescription = photo.description ?? "";
   // Null until the description is edited, so the card shows the saved text otherwise.
   const [draft, setDraft] = useState<string | null>(null);
@@ -246,18 +244,14 @@ function PhotoCard({
   }
 
   async function deletePhoto() {
-    const fd = new FormData();
-    fd.append("__action", "deleteRestaurantPhoto");
-    appendCsrfToken(fd);
-    fd.append("photoId", String(photo.id));
-    try {
-      // keepalive lets the request finish if the page is closed while the toast is still showing.
-      await fetch("/mutate", { method: "POST", body: fd, keepalive: true });
-    } catch {
-      // The photo comes back on the next refresh if this did not go through.
+    // keepalive lets the request finish if the page is closed while the toast is still showing.
+    const error = await save({ __action: "deleteRestaurantPhoto", photoId: String(photo.id) }, { keepalive: true });
+    if (error) {
+      setRemoved(false);
+      show({ message: `Photo not deleted. ${error}`, tone: "error" });
+      return;
     }
     onDelete();
-    router.refresh();
   }
 
   function startEditing() {
@@ -270,19 +264,9 @@ function PhotoCard({
     setEditing(false);
     const next = (draft ?? savedDescription).trim();
     if (next === savedDescription) return;
-    const fd = new FormData();
-    fd.append("__action", "updateRestaurantPhotoDescription");
-    fd.append("photoId", String(photo.id));
-    fd.append("description", next);
-    try {
-      const result = await submitMutationData(fd);
-      if (!result.ok) throw new Error(result.message);
-      setDraft(next);
-      router.refresh();
-    } catch (error) {
-      setDraft(null);
-      setSaveError(error instanceof Error ? error.message : "Couldn't save the description.");
-    }
+    const error = await save({ __action: "updateRestaurantPhotoDescription", photoId: String(photo.id), description: next });
+    setDraft(error ? null : next);
+    setSaveError(error);
   }
 
   if (removed) return null;

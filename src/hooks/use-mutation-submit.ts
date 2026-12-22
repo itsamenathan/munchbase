@@ -2,7 +2,7 @@
 
 import { useCallback, type FormEvent } from "react";
 import type { AppMutationResult } from "@/hooks/use-app-mutation";
-import type { EditConflictState } from "@/hooks/use-edit-session";
+import type { EditProblem } from "@/hooks/use-edit-session";
 import { hasEntryChanges, pruneUnchangedFields } from "@/lib/entry-edit";
 import { addListHistoryDepth, restaurantOriginHref, type AddListStep, type RestaurantOrigin } from "@/lib/routes";
 import type { RatingDefinition } from "@/lib/types";
@@ -13,13 +13,16 @@ type Options = {
   addListStep: AddListStep;
   /** True when the Add list wizard was opened in-app, so its history can be rewound. */
   addListOpenedInApp: () => boolean;
-  /** Marks that leaving edit mode should trigger a refresh. */
-  markPendingEditRefresh: () => void;
   submitMutation: (formData: FormData) => Promise<AppMutationResult>;
   /** Used to tell which ratings changed when an edit is saved. */
   ratingDefinitions: RatingDefinition[];
-  /** Called with the rejected fields when someone else changed them first, and with null to clear. */
-  onEditConflict: (conflict: EditConflictState | null) => void;
+  /** The notes and ratings edit is done; closes it, refreshing when the server has something new. */
+  onEditSaved: (refresh: boolean) => void;
+  /** The server refused the edit. The form stays open, so nothing typed is lost. */
+  onEditRejected: (problem: EditProblem) => void;
+  onRestaurantDeleted: () => void;
+  /** Any other change the server refused. */
+  onFailure: (result: { message: string; redirectTo: string }) => void;
   navigate: {
     back: () => void;
     push: (href: string) => void;
@@ -40,10 +43,12 @@ export function useMutationSubmit({
   restaurantOrigin,
   addListStep,
   addListOpenedInApp,
-  markPendingEditRefresh,
   submitMutation,
   ratingDefinitions,
-  onEditConflict,
+  onEditSaved,
+  onEditRejected,
+  onRestaurantDeleted,
+  onFailure,
   navigate,
 }: Options) {
   return useCallback(
@@ -65,31 +70,26 @@ export function useMutationSubmit({
           // Send only what was changed, so a save cannot overwrite what someone else changed in a field left alone.
           pruneUnchangedFields(formData, ratingDefinitions);
           if (!hasEntryChanges(formData)) {
-            onEditConflict(null);
-            navigate.back();
+            onEditSaved(false);
             return;
           }
         }
         const result = await submitMutation(formData);
         if (!result.ok) {
-          if (result.code === "conflict") {
-            // Stay on the edit form so nothing typed is lost; the form asks what to do.
-            onEditConflict({
+          if (result.code === "offline") return;
+          if (action === "updateEntryAndRatings") {
+            onEditRejected({
               restaurantId: Number(formData.get("restaurantId")),
               message: result.message,
               fields: result.conflicts ?? [],
             });
-            return;
+          } else {
+            onFailure(result);
           }
-          if (result.code !== "offline") navigate.replace(result.redirectTo);
           return;
         }
         if (action === "updateEntryAndRatings") {
-          onEditConflict(null);
-          form.dataset.saved = "true";
-          // Leaving edit mode triggers the refresh; see markPendingEditRefresh.
-          if (!result.queued) markPendingEditRefresh();
-          navigate.back();
+          onEditSaved(!result.queued);
         } else if (action === "createList" && addListOpenedInApp()) {
           // Rewind past every wizard step, then redirect once the pop lands.
           window.addEventListener("popstate", () => {
@@ -102,6 +102,7 @@ export function useMutationSubmit({
           else navigate.push(result.redirectTo);
           if (!result.queued) navigate.refresh();
         } else if (action === "deleteRestaurant") {
+          onRestaurantDeleted();
           navigate.replace(restaurantOriginHref(restaurantOrigin, activeListId));
           if (!result.queued) navigate.refresh();
         } else if (["createList", "deleteList"].includes(action)) {
@@ -117,6 +118,6 @@ export function useMutationSubmit({
         if (submitter instanceof HTMLButtonElement) submitter.disabled = false;
       }
     },
-    [activeListId, addListOpenedInApp, addListStep, markPendingEditRefresh, navigate, onEditConflict, ratingDefinitions, restaurantOrigin, submitMutation],
+    [activeListId, addListOpenedInApp, addListStep, navigate, onEditRejected, onEditSaved, onFailure, onRestaurantDeleted, ratingDefinitions, restaurantOrigin, submitMutation],
   );
 }
